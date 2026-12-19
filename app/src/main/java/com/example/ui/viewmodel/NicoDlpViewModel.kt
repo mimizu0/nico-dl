@@ -8,6 +8,7 @@ import com.example.NicoDlpApplication
 import com.example.data.db.CommandTemplateEntity
 import com.example.data.db.DownloadTaskEntity
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.AvailablePluginOption
 import com.example.data.model.CommentRenderConfig
 import com.example.data.model.ComponentId
@@ -99,6 +100,7 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
     engineManager.availablePlugins
   val isCheckingUpdates: StateFlow<Boolean> = engineManager.isCheckingUpdates
   val certifiVersion: StateFlow<String> = engineManager.certifiVersion
+  val appUpdateInfo: StateFlow<AppUpdateInfo> = engineManager.appUpdateInfo
   val setupLog: StateFlow<String> = engineManager.setupLog
 
   private val _currentTab = MutableStateFlow(AppTab.DOWNLOAD)
@@ -325,19 +327,40 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
       val res = engineManager.checkForUpdates(channel = channel, notifyUser = !manual)
       if (manual) {
         res.onSuccess { summary ->
+          val parts = buildList {
+            if (summary.appHasUpdate) add("アプリ v${summary.appLatest}")
+            if (summary.ytDlpHasUpdate) add("yt-dlp ${summary.ytDlpLatest}")
+            if (summary.runtimeHasUpdate) add("ランタイム ${summary.runtimeLatest}")
+          }
           val msg =
-            when {
-              summary.ytDlpHasUpdate && summary.runtimeHasUpdate ->
-                "yt-dlp ${summary.ytDlpLatest} とランタイム ${summary.runtimeLatest} の更新があります"
-              summary.ytDlpHasUpdate -> "yt-dlp ${summary.ytDlpLatest} が利用可能です"
-              summary.runtimeHasUpdate -> "ランタイム ${summary.runtimeLatest} の更新があります"
-              else -> "すべてのコンポーネントは最新です"
-            }
+            if (parts.isNotEmpty()) "${parts.joinToString(" / ")} の更新があります"
+            else "アプリとすべてのコンポーネントは最新です"
           emitMessage(msg)
         }.onFailure {
           emitMessage("更新確認に失敗しました: ${it.message ?: "ネットワークエラー"}")
         }
       }
+    }
+  }
+
+  fun skipCurrentAppUpdate() {
+    val latest = appUpdateInfo.value.latestVersion ?: return
+    viewModelScope.launch {
+      settingsStore.updateSkippedAppVersion(latest)
+      com.example.engine.NotificationHelper.cancelAppUpdateNotification(app)
+      engineManager.checkAppUpdateOnly(notifyUser = false)
+      emitMessage("nico-dlp v$latest の通知をスキップしました")
+    }
+  }
+
+  fun setAppUpdateRepo(repo: String) {
+    viewModelScope.launch {
+      settingsStore.updateAppUpdateRepo(repo)
+      engineManager.checkAppUpdateOnly(notifyUser = false)
+      emitMessage(
+        if (repo.isBlank()) "更新元リポジトリを既定値に戻しました"
+        else "更新元リポジトリを $repo に設定しました"
+      )
     }
   }
 

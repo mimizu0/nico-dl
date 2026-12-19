@@ -72,12 +72,17 @@ import com.example.data.model.QualityPreset
 import com.example.data.model.VideoMetadata
 import com.example.ui.viewmodel.FetchUiState
 
+import android.content.Intent
+import android.net.Uri
+import com.example.data.model.AppUpdateInfo
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadScreen(
   fetchState: FetchUiState,
   settings: AppSettings,
   components: Map<ComponentId, ComponentInfo>,
+  appUpdateInfo: AppUpdateInfo,
   templates: List<CommandTemplateEntity>,
   activeTask: DownloadTaskEntity?,
   onUrlChange: (String) -> Unit,
@@ -86,6 +91,8 @@ fun DownloadScreen(
   onEnqueue: (OutputMode, QualityPreset, Boolean, Boolean, CommandTemplateEntity?) -> Unit,
   onUpdateYtDlpNow: () -> Unit,
   onSkipYtDlpUpdate: () -> Unit,
+  onSkipAppUpdate: () -> Unit,
+  onOpenExternal: (Intent) -> Unit,
   onOpenSettings: () -> Unit,
   onOpenQueue: () -> Unit,
 ) {
@@ -95,6 +102,7 @@ fun DownloadScreen(
     listOf(ComponentId.PYTHON, ComponentId.FFMPEG, ComponentId.ARIA2C).any {
       components[it]?.updateAvailable == true
     }
+  var showAppUpdateDialog by remember { mutableStateOf(false) }
 
   Box(modifier = Modifier.fillMaxSize()) {
     Column(
@@ -149,7 +157,9 @@ fun DownloadScreen(
         )
 
         // Quiet update pill shown ONLY when an update is actually available
-        AnimatedVisibility(visible = ytDlp?.updateAvailable == true || runtimeHasUpdate) {
+        AnimatedVisibility(
+          visible = appUpdateInfo.updateAvailable || ytDlp?.updateAvailable == true || runtimeHasUpdate
+        ) {
           Surface(
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
             shape = RoundedCornerShape(20.dp),
@@ -157,8 +167,11 @@ fun DownloadScreen(
               Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .clickable {
-                  if (ytDlp?.updateAvailable == true && !ytDlp.isBusy) onUpdateYtDlpNow()
-                  else onOpenSettings()
+                  when {
+                    appUpdateInfo.updateAvailable -> showAppUpdateDialog = true
+                    ytDlp?.updateAvailable == true && !ytDlp.isBusy -> onUpdateYtDlpNow()
+                    else -> onOpenSettings()
+                  }
                 }
                 .testTag("update_banner"),
           ) {
@@ -175,23 +188,34 @@ fun DownloadScreen(
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text =
-                    if (ytDlp?.updateAvailable == true) "yt-dlp ${ytDlp.latestVersion} に更新"
-                    else "コンポーネントの更新があります",
+                    when {
+                      appUpdateInfo.updateAvailable ->
+                        "nico-dlp v${appUpdateInfo.latestVersion} に更新"
+                      ytDlp?.updateAvailable == true -> "yt-dlp ${ytDlp.latestVersion} に更新"
+                      else -> "コンポーネントの更新があります"
+                    },
                   style = MaterialTheme.typography.titleSmall,
                   color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
                 Text(
                   text =
-                    if (ytDlp?.updateAvailable == true)
-                      "${ytDlp.installedVersion} → ${ytDlp.latestVersion}"
-                    else "設定で確認",
+                    when {
+                      appUpdateInfo.updateAvailable ->
+                        "v${appUpdateInfo.installedVersion} → v${appUpdateInfo.latestVersion}"
+                      ytDlp?.updateAvailable == true ->
+                        "${ytDlp.installedVersion} → ${ytDlp.latestVersion}"
+                      else -> "設定で確認"
+                    },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
                 )
               }
-              if (ytDlp?.updateAvailable == true) {
+              if (appUpdateInfo.updateAvailable || ytDlp?.updateAvailable == true) {
                 TextButton(
-                  onClick = onSkipYtDlpUpdate,
+                  onClick = {
+                    if (appUpdateInfo.updateAvailable) onSkipAppUpdate()
+                    else onSkipYtDlpUpdate()
+                  },
                   modifier = Modifier.testTag("update_banner_skip_button"),
                 ) {
                   Text("後で")
@@ -309,6 +333,15 @@ fun DownloadScreen(
         onDismiss = onDismissSheet,
       )
     }
+  }
+
+  if (showAppUpdateDialog) {
+    AppUpdateDialog(
+      info = appUpdateInfo,
+      onDismiss = { showAppUpdateDialog = false },
+      onOpenUrl = { url -> onOpenExternal(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
+      onSkipVersion = onSkipAppUpdate,
+    )
   }
 }
 

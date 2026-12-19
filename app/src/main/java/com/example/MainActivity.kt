@@ -152,6 +152,7 @@ private fun NicoDlpApp(viewModel: NicoDlpViewModel, isInPictureInPictureMode: Bo
   val availablePlugins by viewModel.availablePlugins.collectAsStateWithLifecycle()
   val isCheckingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
   val certifiVersion by viewModel.certifiVersion.collectAsStateWithLifecycle()
+  val appUpdateInfo by viewModel.appUpdateInfo.collectAsStateWithLifecycle()
   val activePlayer by viewModel.activePlayer.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -185,7 +186,7 @@ private fun NicoDlpApp(viewModel: NicoDlpViewModel, isInPictureInPictureMode: Bo
 
   val activeCount = allTasks.count { !it.status.isTerminal }
   val activeTask = allTasks.firstOrNull { !it.status.isTerminal }
-  val hasAnyUpdate = components.values.any { it.updateAvailable }
+  val hasAnyUpdate = appUpdateInfo.updateAvailable || components.values.any { it.updateAvailable }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useRail = maxWidth >= 840.dp
@@ -223,6 +224,7 @@ private fun NicoDlpApp(viewModel: NicoDlpViewModel, isInPictureInPictureMode: Bo
               availablePlugins = availablePlugins,
               isCheckingUpdates = isCheckingUpdates,
               certifiVersion = certifiVersion,
+              appUpdateInfo = appUpdateInfo,
             )
           }
         }
@@ -260,6 +262,7 @@ private fun NicoDlpApp(viewModel: NicoDlpViewModel, isInPictureInPictureMode: Bo
             availablePlugins = availablePlugins,
             isCheckingUpdates = isCheckingUpdates,
             certifiVersion = certifiVersion,
+            appUpdateInfo = appUpdateInfo,
           )
         }
       }
@@ -303,6 +306,7 @@ private fun ActiveTabContent(
   availablePlugins: Map<ComponentId, List<com.example.data.model.AvailablePluginOption>>,
   isCheckingUpdates: Boolean,
   certifiVersion: String,
+  appUpdateInfo: com.example.data.model.AppUpdateInfo,
 ) {
   when (currentTab) {
     AppTab.DOWNLOAD ->
@@ -310,6 +314,7 @@ private fun ActiveTabContent(
         fetchState = fetchState,
         settings = settings,
         components = components,
+        appUpdateInfo = appUpdateInfo,
         templates = templates,
         activeTask = activeTask,
         onUrlChange = viewModel::onUrlInputChange,
@@ -318,6 +323,8 @@ private fun ActiveTabContent(
         onEnqueue = viewModel::enqueueDownload,
         onUpdateYtDlpNow = viewModel::updateYtDlpNow,
         onSkipYtDlpUpdate = viewModel::skipCurrentYtDlpUpdate,
+        onSkipAppUpdate = viewModel::skipCurrentAppUpdate,
+        onOpenExternal = viewModel::openExternalIntent,
         onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
         onOpenQueue = { viewModel.selectTab(AppTab.QUEUE) },
       )
@@ -341,6 +348,7 @@ private fun ActiveTabContent(
       SettingsScreen(
         settings = settings,
         components = components,
+        appUpdateInfo = appUpdateInfo,
         availablePlugins = availablePlugins,
         isCheckingUpdates = isCheckingUpdates,
         certifiVersion = certifiVersion,
@@ -348,6 +356,8 @@ private fun ActiveTabContent(
         onCheckUpdates = { viewModel.checkAllUpdates(manual = true) },
         onUpdateYtDlp = viewModel::updateYtDlpNow,
         onUpdateCertifi = viewModel::updateCertifiNow,
+        onSkipAppUpdate = viewModel::skipCurrentAppUpdate,
+        onSetAppUpdateRepo = viewModel::setAppUpdateRepo,
         onRefreshPlugins = viewModel::refreshPlugins,
         onSelectPlugin = viewModel::selectPlugin,
         onSetThemeMode = viewModel::setThemeMode,

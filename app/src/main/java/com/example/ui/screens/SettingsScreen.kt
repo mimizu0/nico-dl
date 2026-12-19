@@ -86,9 +86,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.comments.NiconiCommentRenderer
 import com.example.data.db.CommandTemplateEntity
 import com.example.data.model.AppSettings
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.AvailablePluginOption
 import com.example.data.model.CommentRenderConfig
 import com.example.data.model.ComponentId
@@ -118,6 +120,7 @@ private enum class SettingsPage(val title: String) {
 fun SettingsScreen(
   settings: AppSettings,
   components: Map<ComponentId, ComponentInfo>,
+  appUpdateInfo: AppUpdateInfo,
   availablePlugins: Map<ComponentId, List<AvailablePluginOption>>,
   isCheckingUpdates: Boolean,
   certifiVersion: String,
@@ -125,6 +128,8 @@ fun SettingsScreen(
   onCheckUpdates: () -> Unit,
   onUpdateYtDlp: () -> Unit,
   onUpdateCertifi: () -> Unit,
+  onSkipAppUpdate: () -> Unit,
+  onSetAppUpdateRepo: (String) -> Unit,
   onRefreshPlugins: () -> Unit,
   onSelectPlugin: (ComponentId, String) -> Unit,
   onSetThemeMode: (ThemeMode) -> Unit,
@@ -151,6 +156,8 @@ fun SettingsScreen(
 ) {
   var activePage by remember { mutableStateOf<SettingsPage?>(null) }
   var showUpdateConfigDialog by remember { mutableStateOf(false) }
+  var showAppUpdateDialog by remember { mutableStateOf(false) }
+  var showAppRepoDialog by remember { mutableStateOf(false) }
   var showCookieDialog by remember { mutableStateOf(false) }
   var showWebViewLogin by remember { mutableStateOf(false) }
   var editingTemplate by remember { mutableStateOf<CommandTemplateEntity?>(null) }
@@ -164,7 +171,7 @@ fun SettingsScreen(
   BackHandler(enabled = activePage != null) { activePage = null }
 
   val ytDlp = components[ComponentId.YTDLP]
-  val hasAnyUpdate = components.values.any { it.updateAvailable }
+  val hasAnyUpdate = appUpdateInfo.updateAvailable || components.values.any { it.updateAvailable }
 
   Column(
     modifier = Modifier.fillMaxSize(),
@@ -206,14 +213,21 @@ fun SettingsScreen(
                 )
                 Column {
                   Text(
-                    "コンポーネントの更新",
+                    when {
+                      appUpdateInfo.updateAvailable -> "nico-dlp の更新"
+                      else -> "コンポーネントの更新"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                   )
                   Text(
-                    if (ytDlp?.updateAvailable == true)
-                      "yt-dlp ${ytDlp.latestVersion} が利用可能です"
-                    else "新しいランタイム版が公開されています",
+                    when {
+                      appUpdateInfo.updateAvailable ->
+                        "v${appUpdateInfo.installedVersion} → v${appUpdateInfo.latestVersion} が利用可能です"
+                      ytDlp?.updateAvailable == true ->
+                        "yt-dlp ${ytDlp.latestVersion} が利用可能です"
+                      else -> "新しいランタイム版が公開されています"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                   )
@@ -358,6 +372,43 @@ fun SettingsScreen(
                     }
                   }
                 }
+
+                FlatActionRow(
+                  icon = Icons.Outlined.SystemUpdateAlt,
+                  title = "nico-dlp アプリ",
+                  subtitle =
+                    buildString {
+                      append("v${appUpdateInfo.installedVersion}")
+                      when {
+                        appUpdateInfo.updateAvailable && appUpdateInfo.latestVersion != null ->
+                          append(" → v${appUpdateInfo.latestVersion}（更新あり）")
+                        appUpdateInfo.repo.isNotBlank() ->
+                          append(" • ${appUpdateInfo.repo}")
+                        else -> append(" • 更新元リポジトリ未設定")
+                      }
+                      if (appUpdateInfo.lastError != null && !appUpdateInfo.updateAvailable) {
+                        append("\n${appUpdateInfo.lastError}")
+                      }
+                    },
+                  onClick = {
+                    if (appUpdateInfo.updateAvailable) showAppUpdateDialog = true
+                    else if (appUpdateInfo.repo.isBlank()) showAppRepoDialog = true
+                    else onCheckUpdates()
+                  },
+                  trailing = {
+                    IconButton(
+                      onClick = { showAppRepoDialog = true },
+                      modifier = Modifier.testTag("settings_app_repo_gear_button"),
+                    ) {
+                      Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = "アプリ更新元リポジトリ設定",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  },
+                  testTag = "settings_app_update_row",
+                )
 
                 FlatActionRow(
                   icon = Icons.Outlined.Refresh,
@@ -711,6 +762,24 @@ fun SettingsScreen(
       plugins = availablePlugins[cid].orEmpty(),
       onDismiss = { pluginPickerFor = null },
       onSelect = { pkg -> onSelectPlugin(cid, pkg) },
+    )
+  }
+
+  if (showAppUpdateDialog) {
+    AppUpdateDialog(
+      info = appUpdateInfo,
+      onDismiss = { showAppUpdateDialog = false },
+      onOpenUrl = { url -> onOpenExternal(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
+      onSkipVersion = onSkipAppUpdate,
+    )
+  }
+
+  if (showAppRepoDialog) {
+    AppRepoEditDialog(
+      initialRepo = settings.appUpdateRepo,
+      defaultRepo = BuildConfig.GITHUB_REPO,
+      onDismiss = { showAppRepoDialog = false },
+      onSave = onSetAppUpdateRepo,
     )
   }
 }

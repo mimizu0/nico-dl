@@ -46,6 +46,13 @@ class SettingsStore(private val context: Context) {
     val UPDATE_BEHAVIOR = stringPreferencesKey("update_behavior")
     val LAST_CHECK_MS = longPreferencesKey("last_update_check_ms")
     val SKIPPED_YTDLP_VERSION = stringPreferencesKey("skipped_ytdlp_version")
+    val APP_UPDATE_REPO = stringPreferencesKey("app_update_repo")
+    val SKIPPED_APP_VERSION = stringPreferencesKey("skipped_app_version")
+    val CACHED_LATEST_APP_VERSION = stringPreferencesKey("cached_latest_app_version")
+    val CACHED_LATEST_APP_RELEASE_URL = stringPreferencesKey("cached_latest_app_release_url")
+    val CACHED_LATEST_APP_APK_URL = stringPreferencesKey("cached_latest_app_apk_url")
+    val CACHED_LATEST_APP_APK_NAME = stringPreferencesKey("cached_latest_app_apk_name")
+    val CACHED_LATEST_APP_NOTES = stringPreferencesKey("cached_latest_app_notes")
     val COOKIE_ENABLED = booleanPreferencesKey("cookie_enabled")
     val COOKIE_TYPE = stringPreferencesKey("cookie_type")
     val COOKIE_ENCRYPTED = stringPreferencesKey("cookie_encrypted_payload")
@@ -93,6 +100,8 @@ class SettingsStore(private val context: Context) {
             .getOrDefault(UpdateBehavior.NOTIFY_ONLY),
         lastUpdateCheckEpochMs = prefs[Keys.LAST_CHECK_MS] ?: 0L,
         skippedYtDlpVersion = prefs[Keys.SKIPPED_YTDLP_VERSION] ?: "",
+        appUpdateRepo = prefs[Keys.APP_UPDATE_REPO] ?: "",
+        skippedAppVersion = prefs[Keys.SKIPPED_APP_VERSION] ?: "",
         cookieEnabled = prefs[Keys.COOKIE_ENABLED] ?: false,
         cookieType =
           runCatching { CookieType.valueOf(prefs[Keys.COOKIE_TYPE] ?: "") }
@@ -154,6 +163,48 @@ class SettingsStore(private val context: Context) {
 
   suspend fun updateSkippedVersion(version: String) =
     context.nicoDlpDataStore.edit { it[Keys.SKIPPED_YTDLP_VERSION] = version }
+
+  suspend fun updateAppUpdateRepo(repo: String) =
+    context.nicoDlpDataStore.edit { it[Keys.APP_UPDATE_REPO] = repo.trim() }
+
+  suspend fun updateSkippedAppVersion(version: String) =
+    context.nicoDlpDataStore.edit { it[Keys.SKIPPED_APP_VERSION] = version }
+
+  suspend fun saveAppUpdateCache(
+    latestVersion: String?,
+    releaseUrl: String?,
+    apkUrl: String?,
+    apkName: String?,
+    notes: String?,
+  ) =
+    context.nicoDlpDataStore.edit {
+      if (latestVersion != null) it[Keys.CACHED_LATEST_APP_VERSION] = latestVersion
+      if (releaseUrl != null) it[Keys.CACHED_LATEST_APP_RELEASE_URL] = releaseUrl
+      if (apkUrl != null) it[Keys.CACHED_LATEST_APP_APK_URL] = apkUrl
+      else it.remove(Keys.CACHED_LATEST_APP_APK_URL)
+      if (apkName != null) it[Keys.CACHED_LATEST_APP_APK_NAME] = apkName
+      else it.remove(Keys.CACHED_LATEST_APP_APK_NAME)
+      if (notes != null) it[Keys.CACHED_LATEST_APP_NOTES] = notes
+    }
+
+  suspend fun getCachedAppUpdate(): CachedAppUpdate {
+    val prefs = context.nicoDlpDataStore.data.first()
+    return CachedAppUpdate(
+      latestVersion = prefs[Keys.CACHED_LATEST_APP_VERSION] ?: "",
+      releaseUrl = prefs[Keys.CACHED_LATEST_APP_RELEASE_URL] ?: "",
+      apkUrl = prefs[Keys.CACHED_LATEST_APP_APK_URL] ?: "",
+      apkName = prefs[Keys.CACHED_LATEST_APP_APK_NAME] ?: "",
+      notes = prefs[Keys.CACHED_LATEST_APP_NOTES] ?: "",
+    )
+  }
+
+  data class CachedAppUpdate(
+    val latestVersion: String,
+    val releaseUrl: String,
+    val apkUrl: String,
+    val apkName: String,
+    val notes: String,
+  )
 
   suspend fun updateAllowCustomUrls(allow: Boolean) =
     context.nicoDlpDataStore.edit { it[Keys.ALLOW_CUSTOM_URLS] = allow }

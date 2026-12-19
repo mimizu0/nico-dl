@@ -1,6 +1,8 @@
 package com.example.engine
 
 import android.content.Context
+import com.example.BuildConfig
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.AvailablePluginOption
 import com.example.data.model.ComponentId
 import com.example.data.model.ComponentInfo
@@ -37,6 +39,7 @@ class EngineManager(
       "https://api.github.com/repos/yt-dlp/yt-dlp-master-builds/releases/latest"
     const val RUNTIME_RELEASES_API =
       "https://api.github.com/repos/yausername/youtubedl-android/releases/latest"
+    private val REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
   }
 
   val pluginLoader = ComponentPluginLoader(context)
@@ -94,6 +97,16 @@ class EngineManager(
 
   private val _certifiVersion = MutableStateFlow("同梱 / 標準")
   val certifiVersion: StateFlow<String> = _certifiVersion.asStateFlow()
+
+  private val _appUpdateInfo =
+    MutableStateFlow(
+      AppUpdateInfo(
+        installedVersion = BuildConfig.VERSION_NAME,
+        installedVersionCode = BuildConfig.VERSION_CODE,
+        repo = BuildConfig.GITHUB_REPO,
+      )
+    )
+  val appUpdateInfo: StateFlow<AppUpdateInfo> = _appUpdateInfo.asStateFlow()
 
   suspend fun initializeRuntime(
     installLatestYtDlp: Boolean = false,
@@ -223,6 +236,33 @@ class EngineManager(
         }
       }
     }
+
+    val settings = settingsStore.getCurrentSettings()
+    val effectiveRepo = resolveAppRepo(settings.appUpdateRepo)
+    val cachedApp = settingsStore.getCachedAppUpdate()
+    val hasAppUpdate =
+      cachedApp.latestVersion.isNotBlank() &&
+        isNewerVersion(cachedApp.latestVersion, BuildConfig.VERSION_NAME) &&
+        cachedApp.latestVersion != settings.skippedAppVersion
+    _appUpdateInfo.value =
+      AppUpdateInfo(
+        installedVersion = BuildConfig.VERSION_NAME,
+        installedVersionCode = BuildConfig.VERSION_CODE,
+        repo = effectiveRepo,
+        latestVersion = cachedApp.latestVersion.ifBlank { null },
+        releaseNotes = cachedApp.notes,
+        releaseUrl = cachedApp.releaseUrl.ifBlank { null },
+        apkDownloadUrl = cachedApp.apkUrl.ifBlank { null },
+        apkFileName = cachedApp.apkName.ifBlank { null },
+        updateAvailable = hasAppUpdate,
+      )
+  }
+
+  private fun resolveAppRepo(configuredRepo: String): String {
+    val clean = configuredRepo.trim()
+    if (REPO_REGEX.matches(clean)) return clean
+    val builtIn = BuildConfig.GITHUB_REPO.trim()
+    return if (REPO_REGEX.matches(builtIn)) builtIn else ""
   }
 
   fun readInstalledYtDlpVersion(): String {
@@ -321,6 +361,8 @@ class EngineManager(
     val ytDlpHasUpdate: Boolean,
     val runtimeLatest: String?,
     val runtimeHasUpdate: Boolean,
+    val appLatest: String? = null,
+    val appHasUpdate: Boolean = false,
   )
 
   suspend fun checkForUpdates(
@@ -372,6 +414,8 @@ class EngineManager(
           }
         }
 
+        val appResult = checkAppUpdateInternal(settings, notifyUser)
+
         settingsStore.saveUpdateMetadata(
           lastCheckMs = System.currentTimeMillis(),
           currentYtDlp = currentYtDlp.ifBlank { null },
@@ -402,6 +446,8 @@ class EngineManager(
             ytDlpHasUpdate = ytHasUpdate,
             runtimeLatest = runtimeLatest,
             runtimeHasUpdate = runtimeHasUpdate,
+            appLatest = appResult.latestVersion,
+            appHasUpdate = appResult.updateAvailable,
           )
         )
       } catch (e: Throwable) {
@@ -412,21 +458,148 @@ class EngineManager(
       }
     }
 
-  private fun fetchLatestRelease(apiUrl: String): Pair<String?, String?> {
+  suspend fun checkAppUpdateOnly(notifyUser: Boolean = false): AppUpdateInfo =
+    withContext(Dispatchers.IO) {
+      val settings = settingsStore.getCurrentSettings()
+      checkAppUpdateInternal(settings, notifyUser)
+    }
+
+  private suspend fun checkAppUpdateInternal(
+    settings: com.example.data.model.AppSettings,
+    notifyUser: Boolean,
+  ): AppUpdateInfo {
+    val repo = resolveAppRepo(settings.appUpdateRepo)
+    if (repo.isEmpty()) {
+      val info =
+        AppUpdateInfo(
+          installedVersion = BuildConfig.VERSION_NAME,
+          installedVersionCode = BuildConfig.VERSION_CODE,
+          repo = "",
+          updateAvailable = false,
+          lastError = "GitHub リポジトリ未設定",
+        )
+      _appUpdateInfo.value = info
+      return info
+    }
+
+    val details =
+      runCatching { fetchReleaseDetails("https://api.github.com/repos/$repo/releases/latest") }
+        .getOrElse { err ->
+          val info =
+            _appUpdateInfo.value.copy(
+              installedVersion = BuildConfig.VERSION_NAME,
+              installedVersionCode = BuildConfig.VERSION_CODE,
+              repo = repo,
+              updateAvailable = false,
+              lastError = err.message ?: "取得エラー",
+            )
+          _appUpdateInfo.value = info
+          return info
+        }
+
+    if (details == null) {
+      val info =
+        AppUpdateInfo(
+          installedVersion = BuildConfig.VERSION_NAME,
+          installedVersionCode = BuildConfig.VERSION_CODE,
+          repo = repo,
+          updateAvailable = false,
+          lastError = "公開リリースが見つかりません（Public リポジトリか確認）",
+        )
+      _appUpdateInfo.value = info
+      return info
+    }
+
+    val hasUpdate =
+      details.tag != null &&
+        isNewerVersion(details.tag, BuildConfig.VERSION_NAME) &&
+        details.tag != settings.skippedAppVersion
+
+    settingsStore.saveAppUpdateCache(
+      latestVersion = details.tag,
+      releaseUrl = details.htmlUrl,
+      apkUrl = details.apkUrl,
+      apkName = details.apkName,
+      notes = details.notes,
+    )
+
+    val info =
+      AppUpdateInfo(
+        installedVersion = BuildConfig.VERSION_NAME,
+        installedVersionCode = BuildConfig.VERSION_CODE,
+        repo = repo,
+        latestVersion = details.tag,
+        releaseNotes = details.notes,
+        releaseUrl = details.htmlUrl,
+        apkDownloadUrl = details.apkUrl,
+        apkFileName = details.apkName,
+        updateAvailable = hasUpdate,
+        lastError = null,
+      )
+    _appUpdateInfo.value = info
+
+    if (notifyUser && hasUpdate && details.tag != null) {
+      NotificationHelper.showAppUpdateNotification(
+        context = context,
+        version = details.tag,
+        downloadUrl = details.apkUrl ?: details.htmlUrl,
+      )
+    }
+    return info
+  }
+
+  private data class ReleaseDetails(
+    val tag: String?,
+    val htmlUrl: String?,
+    val apkUrl: String?,
+    val apkName: String?,
+    val notes: String,
+  )
+
+  private fun fetchReleaseDetails(apiUrl: String): ReleaseDetails? {
     val request =
       Request.Builder()
         .url(apiUrl)
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "nico-dlp/1.0")
+        .header("User-Agent", "nico-dlp/${BuildConfig.VERSION_NAME}")
         .build()
     httpClient.newCall(request).execute().use { response ->
-      if (!response.isSuccessful) return null to null
-      val body = response.body?.string() ?: return null to null
+      if (!response.isSuccessful) return null
+      val body = response.body?.string() ?: return null
       val obj = JSONObject(body)
       val tag = obj.optString("tag_name", "").trim().removePrefix("v").ifBlank { null }
-      val htmlUrl = obj.optString("html_url", "").trim().ifBlank { null }
-      return tag to htmlUrl
+      val rawHtmlUrl = obj.optString("html_url", "").trim().ifBlank { null }
+      val safeHtmlUrl = rawHtmlUrl?.takeIf { it.startsWith("https://github.com/") }
+      val notes = obj.optString("body", "").trim()
+
+      var apkUrl: String? = null
+      var apkName: String? = null
+      val assets = obj.optJSONArray("assets")
+      if (assets != null) {
+        for (i in 0 until assets.length()) {
+          val asset = assets.optJSONObject(i) ?: continue
+          val name = asset.optString("name", "")
+          val dl = asset.optString("browser_download_url", "")
+          if (name.endsWith(".apk", ignoreCase = true) && dl.startsWith("https://github.com/")) {
+            apkUrl = dl
+            apkName = name
+            break
+          }
+        }
+      }
+      return ReleaseDetails(
+        tag = tag,
+        htmlUrl = safeHtmlUrl,
+        apkUrl = apkUrl,
+        apkName = apkName,
+        notes = notes,
+      )
     }
+  }
+
+  private fun fetchLatestRelease(apiUrl: String): Pair<String?, String?> {
+    val d = fetchReleaseDetails(apiUrl) ?: return null to null
+    return d.tag to d.htmlUrl
   }
 
   private fun updateComponent(id: ComponentId, transform: (ComponentInfo) -> ComponentInfo) {

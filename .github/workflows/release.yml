@@ -1,0 +1,109 @@
+name: Build & Publish Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v3.1). Leave empty to use v<versionName> from app/build.gradle.kts.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve release tag and check versionName
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          GRADLE_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v${GRADLE_VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "gradle_version=${GRADLE_VERSION}" >> "$GITHUB_OUTPUT"
+          if [ "$TAG" != "v${GRADLE_VERSION}" ]; then
+            echo "::warning::Tag (${TAG}) does not match versionName (v${GRADLE_VERSION}) in app/build.gradle.kts"
+          fi
+
+      - name: Verify signing secrets and decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing signing secrets. Set KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
+          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Build signed release APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Package APK, verify signature, and generate SHA-256 checksum
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            echo "::error::Release APK not found at $SRC_APK"
+            exit 1
+          fi
+          OUT_DIR="${RUNNER_TEMP}/release_assets"
+          mkdir -p "$OUT_DIR"
+          OUT_APK="${OUT_DIR}/nico-dlp-${TAG}.apk"
+          cp "$SRC_APK" "$OUT_APK"
+          keytool -printcert -jarfile "$OUT_APK" | grep -E "Owner:|SHA256:" || true
+          (cd "$OUT_DIR" && sha256sum "nico-dlp-${TAG}.apk" > "nico-dlp-${TAG}.apk.sha256")
+          ls -lh "$OUT_DIR"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: nico-dlp ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}/release_assets/nico-dlp-${{ steps.meta.outputs.tag }}.apk
+            ${{ runner.temp }}/release_assets/nico-dlp-${{ steps.meta.outputs.tag }}.apk.sha256
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"

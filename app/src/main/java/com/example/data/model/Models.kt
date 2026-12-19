@@ -92,6 +92,19 @@ data class ComponentInfo(
   val lastError: String? = null,
 )
 
+data class AppUpdateInfo(
+  val installedVersion: String = "",
+  val installedVersionCode: Int = 0,
+  val repo: String = "",
+  val latestVersion: String? = null,
+  val releaseNotes: String = "",
+  val releaseUrl: String? = null,
+  val apkDownloadUrl: String? = null,
+  val apkFileName: String? = null,
+  val updateAvailable: Boolean = false,
+  val lastError: String? = null,
+)
+
 data class AvailablePluginOption(
   val componentId: ComponentId,
   val packageName: String,
@@ -272,6 +285,8 @@ data class AppSettings(
   val updateBehavior: UpdateBehavior = UpdateBehavior.NOTIFY_ONLY,
   val lastUpdateCheckEpochMs: Long = 0L,
   val skippedYtDlpVersion: String = "",
+  val appUpdateRepo: String = "",
+  val skippedAppVersion: String = "",
   val cookieEnabled: Boolean = false,
   val cookieType: CookieType = CookieType.NONE,
   val allowCustomUrls: Boolean = false,

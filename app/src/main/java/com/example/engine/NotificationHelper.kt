@@ -20,6 +20,7 @@ object NotificationHelper {
   const val CHANNEL_UPDATES = "nico_dlp_updates"
   const val NOTIFICATION_ID_DOWNLOAD = 1001
   const val NOTIFICATION_ID_UPDATE = 2001
+  const val NOTIFICATION_ID_APP_UPDATE = 2002
 
   fun ensureChannels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -143,7 +144,58 @@ object NotificationHelper {
     }
   }
 
+  fun showAppUpdateNotification(
+    context: Context,
+    version: String,
+    downloadUrl: String?,
+  ) {
+    ensureChannels(context)
+    if (!canPostNotifications(context)) return
+
+    val openSettingsIntent =
+      PendingIntent.getActivity(
+        context,
+        20,
+        Intent(context, MainActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+          putExtra("open_tab", "settings")
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val builder =
+      NotificationCompat.Builder(context, CHANNEL_UPDATES)
+        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+        .setContentTitle("nico-dlp v$version が公開されました")
+        .setContentText("新しいバージョンの APK をダウンロードできます")
+        .setAutoCancel(true)
+        .setContentIntent(openSettingsIntent)
+
+    if (!downloadUrl.isNullOrBlank() && downloadUrl.startsWith("https://")) {
+      val downloadIntent =
+        PendingIntent.getActivity(
+          context,
+          21,
+          Intent(Intent.ACTION_VIEW, android.net.Uri.parse(downloadUrl)),
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+      builder.addAction(
+        android.R.drawable.stat_sys_download,
+        "APK をダウンロード",
+        downloadIntent,
+      )
+    }
+
+    runCatching {
+      NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_APP_UPDATE, builder.build())
+    }
+  }
+
   fun cancelUpdateNotification(context: Context) {
     runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_UPDATE) }
+  }
+
+  fun cancelAppUpdateNotification(context: Context) {
+    runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_APP_UPDATE) }
   }
 }

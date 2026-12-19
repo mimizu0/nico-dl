@@ -1,19 +1,13 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,34 +20,23 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.comments.NiconiCommentRenderer
 import com.example.data.db.CommandTemplateEntity
 import com.example.data.model.AvailablePluginOption
-import com.example.data.model.CommentRenderConfig
 import com.example.data.model.ComponentId
-import com.example.data.model.CookieType
 
 @Composable
 fun CookieInputDialog(
@@ -326,125 +309,108 @@ fun PluginPickerDialog(
 }
 
 @Composable
-fun CommentRenderSettingsDialog(
-  initial: CommentRenderConfig,
+fun AppUpdateDialog(
+  info: com.example.data.model.AppUpdateInfo,
   onDismiss: () -> Unit,
-  onSave: (CommentRenderConfig) -> Unit,
+  onOpenUrl: (String) -> Unit,
+  onSkipVersion: () -> Unit,
 ) {
-  var opacity by remember { mutableFloatStateOf(initial.opacity) }
-  var fontScale by remember { mutableFloatStateOf(initial.fontScale) }
-  var strokeOpacity by remember { mutableFloatStateOf(initial.strokeOpacity) }
-  var speedScale by remember { mutableFloatStateOf(initial.speedScale) }
-  var maxLines by remember { mutableIntStateOf(initial.maxLines) }
-  var showFixed by remember { mutableStateOf(initial.showFixedComments) }
-  var showEasy by remember { mutableStateOf(initial.showEasyComments) }
-  var ngWords by remember { mutableStateOf(initial.ngWordsCsv) }
-
-  val currentConfig =
-    CommentRenderConfig(
-      opacity = opacity,
-      fontScale = fontScale,
-      strokeOpacity = strokeOpacity,
-      speedScale = speedScale,
-      maxLines = maxLines,
-      showFixedComments = showFixed,
-      showEasyComments = showEasy,
-      ngWordsCsv = ngWords,
-    )
-
-  // Static sample canvas preview (NOT a video player)
-  val sampleBitmap =
-    remember(currentConfig) {
-      val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
-      val c = Canvas(bmp)
-      NiconiCommentRenderer.drawStaticSample(c, 640, 360, currentConfig)
-      bmp
-    }
-
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("コメント描画設定（公式互換）") },
+    title = { Text("nico-dlp の更新") },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Box(
-          modifier =
-            Modifier.fillMaxWidth()
-              .aspectRatio(16f / 9f)
-              .clip(RoundedCornerShape(12.dp))
-              .background(
-                Brush.linearGradient(listOf(Color(0xFF1F2937), Color(0xFF334155), Color(0xFF0F172A)))
-              )
-        ) {
-          Image(
-            bitmap = sampleBitmap.asImageBitmap(),
-            contentDescription = "コメント描画スタイル確認（静的サンプル）",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+        Text(
+          text = "v${info.installedVersion} → v${info.latestVersion ?: "?"}",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        if (info.releaseNotes.isNotBlank()) {
+          Text(
+            text = info.releaseNotes.take(1200),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         Text(
-          "静的スタイル確認（動画再生プレビューではありません）",
+          text = "同じ署名鍵でビルドされた APK を上書きインストールすることでデータを保持したまま更新できます。",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val releaseUrl = info.releaseUrl
+        if (!releaseUrl.isNullOrBlank()) {
+          TextButton(onClick = { onOpenUrl(releaseUrl) }) {
+            Text("GitHub リリースページを開く")
+          }
+        }
+        if (info.latestVersion != null) {
+          TextButton(
+            onClick = {
+              onSkipVersion()
+              onDismiss()
+            }
+          ) {
+            Text("このバージョンをスキップ")
+          }
+        }
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("後で") } },
+    confirmButton = {
+      val downloadUrl = info.apkDownloadUrl ?: info.releaseUrl
+      Button(
+        onClick = {
+          if (!downloadUrl.isNullOrBlank()) onOpenUrl(downloadUrl)
+          onDismiss()
+        },
+        enabled = !downloadUrl.isNullOrBlank(),
+        modifier = Modifier.testTag("app_update_download_button"),
+      ) {
+        Text(if (info.apkDownloadUrl != null) "APK をダウンロード" else "リリースを開く")
+      }
+    },
+  )
+}
 
-        SliderRow("不透明度: ${(opacity * 100).toInt()}%", opacity, 0.2f..1.0f) { opacity = it }
-        SliderRow("フォント倍率: ${"%.2f".format(fontScale)}x", fontScale, 0.6f..1.4f) { fontScale = it }
-        SliderRow("縁取りの濃さ: ${(strokeOpacity * 100).toInt()}%", strokeOpacity, 0.0f..1.0f) {
-          strokeOpacity = it
-        }
-        SliderRow("スクロール速度: ${"%.2f".format(speedScale)}x", speedScale, 0.5f..2.0f) {
-          speedScale = it
-        }
-        SliderRow("最大表示行数: ${maxLines}行", maxLines.toFloat(), 4f..18f) {
-          maxLines = it.toInt()
-        }
+@Composable
+fun AppRepoEditDialog(
+  initialRepo: String,
+  defaultRepo: String,
+  onDismiss: () -> Unit,
+  onSave: (String) -> Unit,
+) {
+  var value by remember { mutableStateOf(initialRepo.ifBlank { defaultRepo }) }
+  val valid =
+    value.isBlank() || Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(value.trim())
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text("固定コメント（ue / shita）", style = MaterialTheme.typography.bodyMedium)
-          Switch(checked = showFixed, onCheckedChange = { showFixed = it })
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text("かんたんコメントを表示", style = MaterialTheme.typography.bodyMedium)
-          Switch(checked = showEasy, onCheckedChange = { showEasy = it })
-        }
-
-        OutlinedTextField(
-          value = ngWords,
-          onValueChange = { ngWords = it },
-          label = { Text("NG ワード（カンマ区切り）") },
-          minLines = 1,
-          maxLines = 3,
-          modifier = Modifier.fillMaxWidth(),
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("アプリ更新元 GitHub リポジトリ") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          "owner/repo 形式で指定します。認証なしで更新確認するため、リポジトリは Public である必要があります。",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Spacer(Modifier.height(2.dp))
-        TextButton(
-          onClick = {
-            val d = CommentRenderConfig()
-            opacity = d.opacity
-            fontScale = d.fontScale
-            strokeOpacity = d.strokeOpacity
-            speedScale = d.speedScale
-            maxLines = d.maxLines
-            showFixed = d.showFixedComments
-            showEasy = d.showEasyComments
-            ngWords = d.ngWordsCsv
-          },
-          modifier = Modifier.testTag("render_reset_button"),
-        ) {
-          Text("公式互換デフォルトに戻す")
+        OutlinedTextField(
+          value = value,
+          onValueChange = { value = it },
+          label = { Text("例: yourname/nico-dlp") },
+          singleLine = true,
+          isError = !valid,
+          supportingText = if (!valid) {
+            { Text("owner/repo 形式で入力してください") }
+          } else null,
+          modifier = Modifier.fillMaxWidth().testTag("app_repo_input"),
+        )
+        if (defaultRepo.isNotBlank() && value != defaultRepo) {
+          TextButton(onClick = { value = defaultRepo }) {
+            Text("ビルド時設定に戻す ($defaultRepo)")
+          }
         }
       }
     },
@@ -452,10 +418,11 @@ fun CommentRenderSettingsDialog(
     confirmButton = {
       Button(
         onClick = {
-          onSave(currentConfig)
+          onSave(value.trim())
           onDismiss()
         },
-        modifier = Modifier.testTag("render_save_button"),
+        enabled = valid,
+        modifier = Modifier.testTag("app_repo_save_button"),
       ) {
         Text("保存")
       }
@@ -463,15 +430,3 @@ fun CommentRenderSettingsDialog(
   )
 }
 
-@Composable
-private fun SliderRow(
-  label: String,
-  value: Float,
-  range: ClosedFloatingPointRange<Float>,
-  onValueChange: (Float) -> Unit,
-) {
-  Column {
-    Text(label, style = MaterialTheme.typography.labelMedium)
-    Slider(value = value, onValueChange = onValueChange, valueRange = range)
-  }
-}
