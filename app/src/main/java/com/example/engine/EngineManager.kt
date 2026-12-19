@@ -153,9 +153,21 @@ class EngineManager(
           onStepProgress("セットアップ完了", 1.0f)
           Result.success(Unit)
         } catch (e: Throwable) {
-          appendLog("Init failed: ${e.message}")
-          updateComponent(ComponentId.YTDLP) { it.copy(lastError = e.message) }
-          Result.failure(e)
+          val detail = buildString {
+            append(e::class.java.simpleName)
+            if (!e.message.isNullOrBlank()) append(": ").append(e.message)
+            var c = e.cause
+            var depth = 0
+            while (c != null && depth < 3) {
+              append(" <- ").append(c::class.java.simpleName)
+              if (!c.message.isNullOrBlank()) append(": ").append(c.message)
+              c = c.cause
+              depth++
+            }
+          }
+          appendLog("Init failed: $detail")
+          updateComponent(ComponentId.YTDLP) { it.copy(lastError = detail) }
+          Result.failure(IllegalStateException(detail, e))
         }
       }
     }

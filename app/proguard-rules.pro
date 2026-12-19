@@ -5,12 +5,17 @@
 # Keep metadata required by reflection / serialization / annotations
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# youtubedl-android (Python / FFmpeg / aria2c wrappers + Jackson JSON parsing)
+# youtubedl-android (Python wrapper, common ZipUtils, Jackson JSON parsing)
 -keep class com.yausername.** { *; }
 -keepclassmembers class com.yausername.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 -dontwarn com.fasterxml.jackson.**
 -dontwarn com.yausername.**
+
+# Apache Commons Compress & Commons IO (used by youtubedl-android ZipUtils.unzip via reflection)
+-keep class org.apache.commons.** { *; }
+-keepclassmembers class org.apache.commons.** { *; }
+-dontwarn org.apache.commons.**
 
 # OkHttp
 -dontwarn okhttp3.**
