@@ -243,18 +243,13 @@ fun PluginPickerDialog(
   onDismiss: () -> Unit,
   onSelect: (String) -> Unit,
 ) {
-  val isBundledComponent = componentId == ComponentId.PYTHON
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("${componentId.displayName} のソース選択") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          if (isBundledComponent) {
-            "Android 10+ の実行制限に対応するため、外部プラグイン APK の read-only nativeLibraryDir から読み込めます。"
-          } else {
-            "APK 軽量化のため ${componentId.displayName} は本体に同梱していません。Android 10+ の実行制限（SELinux W^X）上、導入後は外部プラグイン APK をインストールして利用します。"
-          },
+          "標準ではアプリ同梱のバイナリを使用します。Android 10+ の実行制限に対応するため、外部プラグイン APK から差し替えることもできます。",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -265,21 +260,14 @@ fun PluginPickerDialog(
           RadioButton(
             selected = currentPluginPkg == null,
             onClick = {
-              onSelect(if (isBundledComponent) "__bundled__" else "__none__")
+              onSelect("__bundled__")
               onDismiss()
             },
           )
           Column {
+            Text("内蔵ランタイム（標準）", style = MaterialTheme.typography.bodyMedium)
             Text(
-              if (isBundledComponent) "内蔵ランタイム（標準）" else "使用しない（未導入）",
-              style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-              if (isBundledComponent) {
-                "youtubedl-android 同梱バイナリを使用"
-              } else {
-                "プラグイン未導入時は単一ストリーム／標準ダウンローダで動作"
-              },
+              "youtubedl-android 同梱バイナリを使用",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -287,7 +275,7 @@ fun PluginPickerDialog(
         }
         if (plugins.isEmpty()) {
           Text(
-            "対応プラグイン APK は検出されませんでした。ダウンロード・導入後に設定画面から「プラグインを再スキャン」を押してください。",
+            "対応プラグイン APK は検出されませんでした。導入後に設定画面から再スキャンできます。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 6.dp),

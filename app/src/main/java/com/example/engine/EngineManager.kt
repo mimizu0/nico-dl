@@ -9,6 +9,8 @@ import com.example.data.model.ComponentInfo
 import com.example.data.model.ComponentSource
 import com.example.data.model.UpdateChannel
 import com.example.data.prefs.SettingsStore
+import com.yausername.aria2c.Aria2c
+import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -35,8 +37,11 @@ class EngineManager(
       "https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest"
     const val YTDLP_MASTER_API =
       "https://api.github.com/repos/yt-dlp/yt-dlp-master-builds/releases/latest"
-    const val RUNTIME_RELEASES_API =
-      "https://api.github.com/repos/yausername/youtubedl-android/releases/latest"
+    const val RUNTIME_MAVEN_METADATA_URL =
+      "https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/maven-metadata.xml"
+    const val RUNTIME_MAVEN_PAGE_URL =
+      "https://central.sonatype.com/artifact/io.github.junkfood02.youtubedl-android/library"
+    private val MAVEN_RELEASE_REGEX = Regex("<release>([^<]+)</release>")
     private val REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
   }
 
@@ -70,18 +75,16 @@ class EngineManager(
         ComponentId.FFMPEG to
           ComponentInfo(
             id = ComponentId.FFMPEG,
-            installedVersion = "未導入（プラグインで追加）",
-            source = ComponentSource.MISSING,
+            installedVersion = "同梱（$BUNDLED_YTDL_ANDROID_VERSION）",
+            source = ComponentSource.BUNDLED,
             canDirectUpdate = false,
-            updateUrl = "https://github.com/mimizu0/nico-dl/releases",
           ),
         ComponentId.ARIA2C to
           ComponentInfo(
             id = ComponentId.ARIA2C,
-            installedVersion = "未導入（任意・プラグインで追加）",
-            source = ComponentSource.MISSING,
+            installedVersion = "同梱（$BUNDLED_YTDL_ANDROID_VERSION）",
+            source = ComponentSource.BUNDLED,
             canDirectUpdate = false,
-            updateUrl = "https://github.com/mimizu0/nico-dl/releases",
           ),
       )
     )
@@ -117,9 +120,17 @@ class EngineManager(
       initMutex.withLock {
         try {
           if (!runtimeInitialized) {
-            onStepProgress("Python / yt-dlp ランタイムを展開中…", 0.35f)
+            onStepProgress("Python / yt-dlp ランタイムを展開中…", 0.2f)
             appendLog("Initializing YoutubeDL (Python) runtime...")
             YoutubeDL.getInstance().init(context)
+
+            onStepProgress("FFmpeg バイナリを展開中…", 0.45f)
+            appendLog("Initializing FFmpeg...")
+            FFmpeg.getInstance().init(context)
+
+            onStepProgress("aria2c 並列ダウンローダを展開中…", 0.65f)
+            appendLog("Initializing aria2c...")
+            Aria2c.getInstance().init(context)
 
             runtimeInitialized = true
             _isInitialized.value = true
@@ -183,49 +194,50 @@ class EngineManager(
         )
       _availablePlugins.value = discovered
 
-      val releasesUrl = getPluginReleasesUrl(settings.appUpdateRepo)
-      applyPluginInfo(ComponentId.PYTHON, settings.preferredPythonPlugin, isBundled = true, fallbackUrl = null)
-      applyPluginInfo(ComponentId.FFMPEG, settings.preferredFfmpegPlugin, isBundled = false, fallbackUrl = releasesUrl)
-      applyPluginInfo(ComponentId.ARIA2C, settings.preferredAria2cPlugin, isBundled = false, fallbackUrl = releasesUrl)
+      applyPluginInfo(
+        ComponentId.PYTHON,
+        settings.preferredPythonPlugin,
+        fallbackLabel = "3.x",
+        fallbackUrl = RUNTIME_MAVEN_PAGE_URL,
+      )
+      applyPluginInfo(
+        ComponentId.FFMPEG,
+        settings.preferredFfmpegPlugin,
+        fallbackLabel = "同梱",
+        fallbackUrl = null,
+      )
+      applyPluginInfo(
+        ComponentId.ARIA2C,
+        settings.preferredAria2cPlugin,
+        fallbackLabel = "同梱",
+        fallbackUrl = null,
+      )
     }
 
   private fun applyPluginInfo(
     id: ComponentId,
     preferredPkg: String,
-    isBundled: Boolean,
+    fallbackLabel: String,
     fallbackUrl: String?,
   ) {
     val selected = pluginLoader.resolveSelectedPlugin(id, preferredPkg)
     updateComponent(id) { current ->
-      when {
-        selected != null && preferredPkg != "__none__" && (!isBundled || preferredPkg != "__bundled__") -> {
-          current.copy(
-            installedVersion = "${selected.versionName}（${selected.label}）",
-            source = ComponentSource.PLUGIN_APK,
-            pluginPackageName = selected.packageName,
-            pluginNativeLibDir = selected.nativeLibDir,
-            updateUrl = fallbackUrl ?: current.updateUrl,
-          )
-        }
-        isBundled -> {
-          current.copy(
-            installedVersion = "3.x（$BUNDLED_YTDL_ANDROID_VERSION 同梱）",
-            source = ComponentSource.BUNDLED,
-            pluginPackageName = null,
-            pluginNativeLibDir = null,
-          )
-        }
-        else -> {
-          current.copy(
-            installedVersion =
-              if (id == ComponentId.FFMPEG) "未導入（プラグインで追加）"
-              else "未導入（任意・プラグインで追加）",
-            source = ComponentSource.MISSING,
-            pluginPackageName = null,
-            pluginNativeLibDir = null,
-            updateUrl = fallbackUrl ?: current.updateUrl,
-          )
-        }
+      if (selected != null && preferredPkg != "__bundled__") {
+        current.copy(
+          installedVersion = "${selected.versionName}（${selected.label}）",
+          source = ComponentSource.PLUGIN_APK,
+          pluginPackageName = selected.packageName,
+          pluginNativeLibDir = selected.nativeLibDir,
+          updateUrl = fallbackUrl,
+        )
+      } else {
+        current.copy(
+          installedVersion = "$fallbackLabel（$BUNDLED_YTDL_ANDROID_VERSION 同梱）",
+          source = ComponentSource.BUNDLED,
+          pluginPackageName = null,
+          pluginNativeLibDir = null,
+          updateUrl = fallbackUrl,
+        )
       }
     }
   }
@@ -243,11 +255,6 @@ class EngineManager(
       .map { File(dir, it) }
       .firstOrNull { it.exists() }
       ?.absolutePath
-  }
-
-  fun getPluginReleasesUrl(configuredRepo: String = ""): String {
-    val repo = resolveAppRepo(configuredRepo).ifBlank { "mimizu0/nico-dl" }
-    return "https://github.com/$repo/releases"
   }
 
   suspend fun selectPluginSource(componentId: ComponentId, packageNameOrBundled: String) {
@@ -424,7 +431,10 @@ class EngineManager(
           }
 
         val (ytLatest, ytHtmlUrl) = fetchLatestRelease(ytUrl)
-        val (runtimeLatest, runtimeHtmlUrl) = fetchLatestRelease(RUNTIME_RELEASES_API)
+        val (runtimeLatest, runtimeHtmlUrl) = fetchLatestMavenRelease(
+          RUNTIME_MAVEN_METADATA_URL,
+          RUNTIME_MAVEN_PAGE_URL,
+        )
 
         val currentYtDlp =
           readInstalledYtDlpVersion().ifBlank { settingsStore.getCachedVersions().first }
@@ -641,6 +651,23 @@ class EngineManager(
   private fun fetchLatestRelease(apiUrl: String): Pair<String?, String?> {
     val d = fetchReleaseDetails(apiUrl) ?: return null to null
     return d.tag to d.htmlUrl
+  }
+
+  private fun fetchLatestMavenRelease(
+    metadataUrl: String,
+    pageUrl: String,
+  ): Pair<String?, String?> {
+    val request =
+      Request.Builder()
+        .url(metadataUrl)
+        .header("User-Agent", "nico-dl/${BuildConfig.VERSION_NAME}")
+        .build()
+    httpClient.newCall(request).execute().use { response ->
+      if (!response.isSuccessful) return null to pageUrl
+      val body = response.body?.string() ?: return null to pageUrl
+      val version = MAVEN_RELEASE_REGEX.find(body)?.groupValues?.getOrNull(1)?.trim()
+      return version?.ifBlank { null } to pageUrl
+    }
   }
 
   private fun updateComponent(id: ComponentId, transform: (ComponentInfo) -> ComponentInfo) {

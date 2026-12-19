@@ -119,9 +119,8 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
   implementation(libs.youtubedl.library)
-  // FFmpeg and aria2c are loaded from optional plugin APKs after install to keep the base APK small.
-  // implementation(libs.youtubedl.ffmpeg)
-  // implementation(libs.youtubedl.aria2c)
+  implementation(libs.youtubedl.ffmpeg)
+  implementation(libs.youtubedl.aria2c)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)
