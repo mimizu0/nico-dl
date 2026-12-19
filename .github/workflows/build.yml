@@ -31,39 +31,50 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Verify signing secrets and decode release keystore
+      - name: Verify signing secrets and prepare keystore
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            if [ "$EVENT_NAME" = "pull_request" ]; then
-              echo "::warning::Signing secrets are not available for this pull request; skipping signed release APK build."
-              echo "available=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::error::Missing signing secrets. Set KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in Repository Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
           KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
-          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
-          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
-          echo "available=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "USING_REAL_KEY=true" >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Signing secrets (KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD) are not set yet. Building with a temporary CI-only keystore (cannot update over a real-key install later)."
+            TEMP_PASS=$(openssl rand -hex 16)
+            echo "::add-mask::${TEMP_PASS}"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 30 \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=nico-dl CI Temp,O=CI,C=JP" >/dev/null
+            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "TEMP_STORE_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
+            echo "TEMP_KEY_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
+            echo "USING_REAL_KEY=false" >> "$GITHUB_ENV"
+            echo "mode=release-temp-signed" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build signed release APK (arm64-v8a)
-        if: steps.signing.outputs.available == 'true'
+      - name: Build release APK (arm64-v8a)
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ env.USING_REAL_KEY == 'true' && secrets.STORE_PASSWORD || env.TEMP_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ env.USING_REAL_KEY == 'true' && secrets.KEY_PASSWORD || env.TEMP_KEY_PASSWORD }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Package release APK and SHA-256 checksum
-        if: steps.signing.outputs.available == 'true'
+        env:
+          MODE: ${{ steps.signing.outputs.mode }}
         run: |
           SRC_APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$SRC_APK" ]; then
@@ -73,17 +84,16 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::7}"
           OUT_DIR="${RUNNER_TEMP}/ci_release_assets"
           mkdir -p "$OUT_DIR"
-          OUT_APK="${OUT_DIR}/nico-dl-release-${SHORT_SHA}.apk"
+          OUT_APK="${OUT_DIR}/nico-dl-${MODE}-${SHORT_SHA}.apk"
           cp "$SRC_APK" "$OUT_APK"
           keytool -printcert -jarfile "$OUT_APK" | grep -E "Owner:|SHA256:" || true
-          (cd "$OUT_DIR" && sha256sum "nico-dl-release-${SHORT_SHA}.apk" > "nico-dl-release-${SHORT_SHA}.apk.sha256")
+          (cd "$OUT_DIR" && sha256sum "nico-dl-${MODE}-${SHORT_SHA}.apk" > "nico-dl-${MODE}-${SHORT_SHA}.apk.sha256")
           ls -lh "$OUT_DIR"
 
-      - name: Upload signed release APK artifact
-        if: steps.signing.outputs.available == 'true'
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nico-dl-release-${{ github.sha }}
+          name: nico-dl-${{ steps.signing.outputs.mode }}-${{ github.sha }}
           path: ${{ runner.temp }}/ci_release_assets/*
           retention-days: 14
 
