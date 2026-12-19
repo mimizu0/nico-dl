@@ -21,7 +21,7 @@ enum class TaskStatus(val label: String, val isTerminal: Boolean) {
   DOWNLOADING_VIDEO("動画取得中", false),
   DOWNLOADING_COMMENTS("コメント取得中", false),
   RENDERING_COMMENTS("コメント合成中", false),
-  SAVING("Download/nico-dlp 保存中", false),
+  SAVING("Download/nico-dl 保存中", false),
   COMPLETED("完了", true),
   FAILED("失敗", true),
   CANCELLED("キャンセル", true),

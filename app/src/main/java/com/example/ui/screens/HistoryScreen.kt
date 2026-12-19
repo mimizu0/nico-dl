@@ -318,7 +318,7 @@ fun HistoryScreen(
       onDismissRequest = { deleteTarget = null },
       title = { Text("削除の確認") },
       text = {
-        Text("「${target.title}」を削除します。Download/nico-dlp/ 内の実ファイルも削除しますか？")
+        Text("「${target.title}」を削除します。Download/nico-dl/ 内の実ファイルも削除しますか？")
       },
       dismissButton = {
         TextButton(

@@ -286,11 +286,11 @@ class DownloadService : Service() {
         finalLocalMp4 = compRes.getOrElse { throw it }
       }
 
-      // 5. Export to Download/nico-dlp/ via MediaStore
+      // 5. Export to Download/nico-dl/ via MediaStore
       task =
         task.copy(
           status = TaskStatus.SAVING,
-          phaseMessage = "Download/nico-dlp/ に保存中…",
+          phaseMessage = "Download/nico-dl/ に保存中…",
           progressPercent = 94,
         )
       app.repository.updateTask(task)
@@ -329,7 +329,7 @@ class DownloadService : Service() {
           progressPercent = 100,
           speedText = "",
           etaText = "",
-          phaseMessage = "保存完了（Download/nico-dlp/）",
+          phaseMessage = "保存完了（Download/nico-dl/）",
           outputContentUri = exportMp4.contentUri.toString(),
           commentsJsonUri = commentsJsonUri,
           outputFileName = exportMp4.displayName,

@@ -12,7 +12,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 object MediaStoreExporter {
-  const val SUBFOLDER_NAME = "nico-dlp"
+  const val SUBFOLDER_NAME = "nico-dl"
 
   data class ExportResult(
     val contentUri: Uri,

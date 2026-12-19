@@ -120,7 +120,7 @@ fun DownloadScreen(
 
         // Clean Seal-style display title
         Text(
-          text = "nico-dlp",
+          text = "nico-dl",
           style =
             MaterialTheme.typography.displaySmall.copy(
               fontWeight = FontWeight.Normal,
@@ -190,7 +190,7 @@ fun DownloadScreen(
                   text =
                     when {
                       appUpdateInfo.updateAvailable ->
-                        "nico-dlp v${appUpdateInfo.latestVersion} に更新"
+                        "nico-dl v${appUpdateInfo.latestVersion} に更新"
                       ytDlp?.updateAvailable == true -> "yt-dlp ${ytDlp.latestVersion} に更新"
                       else -> "コンポーネントの更新があります"
                     },

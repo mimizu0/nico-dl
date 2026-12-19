@@ -349,7 +349,7 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
       settingsStore.updateSkippedAppVersion(latest)
       com.example.engine.NotificationHelper.cancelAppUpdateNotification(app)
       engineManager.checkAppUpdateOnly(notifyUser = false)
-      emitMessage("nico-dlp v$latest の通知をスキップしました")
+      emitMessage("nico-dl v$latest の通知をスキップしました")
     }
   }
 

@@ -338,7 +338,7 @@ class EngineManager(
     withContext(Dispatchers.IO) {
       try {
         val req =
-          Request.Builder().url("https://curl.se/ca/cacert.pem").header("User-Agent", "nico-dlp/1.0").build()
+          Request.Builder().url("https://curl.se/ca/cacert.pem").header("User-Agent", "nico-dl/1.0").build()
         httpClient.newCall(req).execute().use { resp ->
           if (!resp.isSuccessful) error("HTTP ${resp.code}")
           val body = resp.body?.string() ?: error("Empty response")
@@ -433,7 +433,7 @@ class EngineManager(
           }
           NotificationHelper.showUpdateNotification(
             context = context,
-            title = "nico-dlp コンポーネント更新",
+            title = "nico-dl コンポーネント更新",
             message = msg,
             canDirectUpdateYtDlp = ytHasUpdate,
           )
@@ -561,7 +561,7 @@ class EngineManager(
       Request.Builder()
         .url(apiUrl)
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "nico-dlp/${BuildConfig.VERSION_NAME}")
+        .header("User-Agent", "nico-dl/${BuildConfig.VERSION_NAME}")
         .build()
     httpClient.newCall(request).execute().use { response ->
       if (!response.isSuccessful) return null

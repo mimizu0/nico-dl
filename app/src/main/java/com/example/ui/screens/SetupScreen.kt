@@ -74,7 +74,7 @@ fun SetupScreen(
         Spacer(Modifier.height(48.dp))
 
         Text(
-          text = "nico-dlp",
+          text = "nico-dl",
           style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Normal),
         )
         Text(

@@ -166,7 +166,7 @@ object NotificationHelper {
     val builder =
       NotificationCompat.Builder(context, CHANNEL_UPDATES)
         .setSmallIcon(android.R.drawable.stat_sys_download_done)
-        .setContentTitle("nico-dlp v$version が公開されました")
+        .setContentTitle("nico-dl v$version が公開されました")
         .setContentText("新しいバージョンの APK をダウンロードできます")
         .setAutoCancel(true)
         .setContentIntent(openSettingsIntent)

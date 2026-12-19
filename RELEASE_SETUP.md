@@ -1,4 +1,4 @@
-# リリース公開・署名鍵の共用手順（nico-dlp）
+# リリース公開・署名鍵の共用手順（nico-dl）
 
 ## 1. GitHub リポジトリは Public にする必要がありますか？
 
@@ -59,7 +59,7 @@ export KEY_PASSWORD='your-key-password'
 # 別フォルダに置く場合のみ指定
 # export KEYSTORE_PATH="$HOME/.android-keys/my-upload-key.jks"
 # 更新確認用のリポジトリをローカルビルドにも埋め込む場合
-# export GITHUB_REPOSITORY="yourname/nico-dlp"
+# export GITHUB_REPOSITORY="yourname/nico-dl"
 
 ./gradlew :app:assembleRelease
 ```
@@ -76,5 +76,6 @@ git tag v3.1
 git push origin main --tags
 ```
 
-3. `.github/workflows/release.yml` が自動実行され、署名済み `nico-dlp-v3.1.apk` と `nico-dlp-v3.1.apk.sha256` が GitHub Releases に公開されます。
-4. Actions でビルドされた APK には `GITHUB_REPOSITORY`（`owner/repo`）が自動で埋め込まれるため、その APK を導入すれば以降はアプリ内更新確認が自動動作します（**設定 → 全般 → nico-dlp アプリ → 歯車** から手動で変更することも可能です）。
+3. `.github/workflows/release.yml` が自動実行され、署名済み `nico-dl-v4.1.apk` と `nico-dl-v4.1.apk.sha256` が GitHub Releases に公開されます。
+4. Actions でビルドされた APK には `GITHUB_REPOSITORY`（`owner/repo`）が自動で埋め込まれるため、その APK を導入すれば以降はアプリ内更新確認が自動動作します（**設定 → 全般 → nico-dl アプリ → 歯車** から手動で変更することも可能です）。
+5. 通常のコミット（push）や Pull Request ごとには `.github/workflows/build.yml` が自動実行され、ユニットテストとデバッグ APK のビルド・Artifact 保存が行われます。

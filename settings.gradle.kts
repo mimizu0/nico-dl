@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "nico-dlp"
+rootProject.name = "nico-dl"
 
 include(":app")

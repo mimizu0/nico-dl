@@ -88,21 +88,21 @@ jobs:
           fi
           OUT_DIR="${RUNNER_TEMP}/release_assets"
           mkdir -p "$OUT_DIR"
-          OUT_APK="${OUT_DIR}/nico-dlp-${TAG}.apk"
+          OUT_APK="${OUT_DIR}/nico-dl-${TAG}.apk"
           cp "$SRC_APK" "$OUT_APK"
           keytool -printcert -jarfile "$OUT_APK" | grep -E "Owner:|SHA256:" || true
-          (cd "$OUT_DIR" && sha256sum "nico-dlp-${TAG}.apk" > "nico-dlp-${TAG}.apk.sha256")
+          (cd "$OUT_DIR" && sha256sum "nico-dl-${TAG}.apk" > "nico-dl-${TAG}.apk.sha256")
           ls -lh "$OUT_DIR"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: nico-dlp ${{ steps.meta.outputs.tag }}
+          name: nico-dl ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
           files: |
-            ${{ runner.temp }}/release_assets/nico-dlp-${{ steps.meta.outputs.tag }}.apk
-            ${{ runner.temp }}/release_assets/nico-dlp-${{ steps.meta.outputs.tag }}.apk.sha256
+            ${{ runner.temp }}/release_assets/nico-dl-${{ steps.meta.outputs.tag }}.apk
+            ${{ runner.temp }}/release_assets/nico-dl-${{ steps.meta.outputs.tag }}.apk.sha256
 
       - name: Clean up temporary keystore
         if: always()

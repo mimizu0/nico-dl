@@ -214,7 +214,7 @@ fun SettingsScreen(
                 Column {
                   Text(
                     when {
-                      appUpdateInfo.updateAvailable -> "nico-dlp の更新"
+                      appUpdateInfo.updateAvailable -> "nico-dl の更新"
                       else -> "コンポーネントの更新"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -248,7 +248,7 @@ fun SettingsScreen(
           SettingsCategoryRow(
             icon = Icons.Rounded.VideoFile,
             title = "保存と形式",
-            subtitle = "Download/nico-dlp、画質、コメント JSON",
+            subtitle = "Download/nico-dl、画質、コメント JSON",
             onClick = { activePage = SettingsPage.FORMAT },
             testTag = "settings_cat_format",
           )
@@ -375,7 +375,7 @@ fun SettingsScreen(
 
                 FlatActionRow(
                   icon = Icons.Outlined.SystemUpdateAlt,
-                  title = "nico-dlp アプリ",
+                  title = "nico-dl アプリ",
                   subtitle =
                     buildString {
                       append("v${appUpdateInfo.installedVersion}")
@@ -484,7 +484,7 @@ fun SettingsScreen(
                 FlatActionRow(
                   icon = Icons.Outlined.Folder,
                   title = "保存先フォルダ",
-                  subtitle = "Download/nico-dlp/",
+                  subtitle = "Download/nico-dl/",
                   onClick = {},
                 )
                 FlatActionRow(

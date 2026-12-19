@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">nico-dlp</string>
+    <string name="app_name">nico-dl</string>
     <string name="nav_download">ダウンロード</string>
     <string name="nav_queue">キュー</string>
     <string name="nav_history">保存済み</string>
@@ -16,6 +16,6 @@
     <string name="action_delete">削除</string>
     <string name="action_paste">貼り付け</string>
     <string name="action_clear">クリア</string>
-    <string name="save_location_label">Download/nico-dlp/</string>
+    <string name="save_location_label">Download/nico-dl/</string>
     <string name="error_invalid_url">有効なニコニコ動画の URL または動画 ID（sm / so / nm など）を入力してください。</string>
 </resources>

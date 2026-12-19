@@ -317,7 +317,7 @@ fun AppUpdateDialog(
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("nico-dlp の更新") },
+    title = { Text("nico-dl の更新") },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -399,7 +399,7 @@ fun AppRepoEditDialog(
         OutlinedTextField(
           value = value,
           onValueChange = { value = it },
-          label = { Text("例: yourname/nico-dlp") },
+          label = { Text("例: yourname/nico-dl") },
           singleLine = true,
           isError = !valid,
           supportingText = if (!valid) {
