@@ -124,12 +124,14 @@ class DownloadService : Service() {
     }
     val logBuffer = ArrayDeque<String>()
 
-    fun appendLog(line: String): String {
-      if (line.isBlank()) return logBuffer.joinToString("\n")
-      logBuffer.addLast(line.take(240))
-      while (logBuffer.size > 40) logBuffer.removeFirst()
-      return logBuffer.joinToString("\n")
-    }
+    fun appendLog(line: String): String =
+      synchronized(logBuffer) {
+        if (line.isNotBlank()) {
+          logBuffer.addLast(line.take(240))
+          while (logBuffer.size > 40) logBuffer.removeFirst()
+        }
+        logBuffer.joinToString("\n")
+      }
 
     try {
       // Ensure runtime is ready
@@ -193,16 +195,19 @@ class DownloadService : Service() {
             val mappedProgress =
               if (task.outputMode == OutputMode.WITH_COMMENTS) (5 + (p.percent * 0.45f).toInt())
               else (5 + (p.percent * 0.85f).toInt())
-            task =
+            val updated =
               task.copy(
                 progressPercent = mappedProgress.coerceIn(5, 90),
                 speedText = p.speedText,
                 etaText = p.etaText,
                 logTail = tail,
               )
+            task = updated
             scope.launch {
-              app.repository.updateTask(task)
-              updateNotification(task)
+              if (activeTaskId == updated.id && !updated.status.isTerminal) {
+                app.repository.updateTask(updated)
+                updateNotification(updated)
+              }
             }
           }
         }
@@ -271,16 +276,33 @@ class DownloadService : Service() {
             outputVideo = composited,
             comments = parsedComments,
             renderConfig = renderConfig,
+            onMetadataDetected = { meta ->
+              val fpsLabel =
+                if (meta.frameRate % 1f < 0.05f) "${meta.frameRate.toInt()}"
+                else "%.2f".format(meta.frameRate)
+              val updated =
+                task.copy(
+                  logTail =
+                    appendLog(
+                      "合成開始: ${meta.displayWidth}x${meta.displayHeight} @ ${fpsLabel}fps（回転 ${meta.rotationDegrees}°）"
+                    )
+                )
+              task = updated
+              scope.launch { app.repository.updateTask(updated) }
+            },
           ) { pct ->
             val mapped = 58 + (pct * 0.34f).toInt()
-            task =
+            val updated =
               task.copy(
                 progressPercent = mapped.coerceIn(58, 92),
                 phaseMessage = "コメント合成中… ${pct}%",
               )
+            task = updated
             scope.launch {
-              app.repository.updateTask(task)
-              updateNotification(task)
+              if (activeTaskId == updated.id && !updated.status.isTerminal) {
+                app.repository.updateTask(updated)
+                updateNotification(updated)
+              }
             }
           }
         finalLocalMp4 = compRes.getOrElse { throw it }

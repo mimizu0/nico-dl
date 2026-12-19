@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Clear
@@ -54,10 +56,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -97,12 +107,17 @@ fun DownloadScreen(
   onOpenQueue: () -> Unit,
 ) {
   val clipboard = LocalClipboardManager.current
+  val keyboardController = LocalSoftwareKeyboardController.current
   val ytDlp = components[ComponentId.YTDLP]
-  val runtimeHasUpdate =
-    listOf(ComponentId.PYTHON, ComponentId.FFMPEG, ComponentId.ARIA2C).any {
-      components[it]?.updateAvailable == true
-    }
+  val runtimeHasUpdate = components[ComponentId.PYTHON]?.updateAvailable == true
   var showAppUpdateDialog by remember { mutableStateOf(false) }
+
+  val triggerFetch = {
+    if (!fetchState.isFetching) {
+      keyboardController?.hide()
+      onFetchClick()
+    }
+  }
 
   Box(modifier = Modifier.fillMaxSize()) {
     Column(
@@ -137,6 +152,17 @@ fun DownloadScreen(
           singleLine = true,
           isError = fetchState.urlError != null,
           supportingText = fetchState.urlError?.let { err -> { Text(err) } },
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = KeyboardType.Uri,
+              imeAction = ImeAction.Go,
+              autoCorrectEnabled = false,
+            ),
+          keyboardActions =
+            KeyboardActions(
+              onGo = { triggerFetch() },
+              onDone = { triggerFetch() },
+            ),
           trailingIcon =
             if (fetchState.urlInput.isNotEmpty()) {
               {
@@ -153,7 +179,20 @@ fun DownloadScreen(
             OutlinedTextFieldDefaults.colors(
               unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
             ),
-          modifier = Modifier.fillMaxWidth().testTag("url_input_field"),
+          modifier =
+            Modifier.fillMaxWidth()
+              .onPreviewKeyEvent { event ->
+                if (
+                  event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                ) {
+                  triggerFetch()
+                  true
+                } else {
+                  false
+                }
+              }
+              .testTag("url_input_field"),
         )
 
         // Quiet update pill shown ONLY when an update is actually available
@@ -299,7 +338,7 @@ fun DownloadScreen(
       }
 
       FloatingActionButton(
-        onClick = { if (!fetchState.isFetching) onFetchClick() },
+        onClick = { triggerFetch() },
         containerColor = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 3.dp),

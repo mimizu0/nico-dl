@@ -30,7 +30,13 @@ private val FallbackDarkScheme =
     onSurface = SlateOnSurfaceDark,
     surfaceVariant = SlateSurfaceVariantDark,
     onSurfaceVariant = SlateOnSurfaceVariantDark,
+    surfaceContainerLowest = SlateSurfaceContainerLowestDark,
+    surfaceContainerLow = SlateSurfaceContainerLowDark,
+    surfaceContainer = SlateSurfaceContainerDark,
+    surfaceContainerHigh = SlateSurfaceContainerHighDark,
+    surfaceContainerHighest = SlateSurfaceContainerHighestDark,
     outline = SlateOutlineDark,
+    outlineVariant = SlateOutlineVariantDark,
   )
 
 private val FallbackLightScheme =
@@ -53,7 +59,13 @@ private val FallbackLightScheme =
     onSurface = SlateOnSurfaceLight,
     surfaceVariant = SlateSurfaceVariantLight,
     onSurfaceVariant = SlateOnSurfaceVariantLight,
+    surfaceContainerLowest = SlateSurfaceContainerLowestLight,
+    surfaceContainerLow = SlateSurfaceContainerLowLight,
+    surfaceContainer = SlateSurfaceContainerLight,
+    surfaceContainerHigh = SlateSurfaceContainerHighLight,
+    surfaceContainerHighest = SlateSurfaceContainerHighestLight,
     outline = SlateOutlineLight,
+    outlineVariant = SlateOutlineVariantLight,
   )
 
 @Composable

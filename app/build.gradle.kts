@@ -83,9 +83,27 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    localeFilters += listOf("ja", "en")
+  }
   packaging {
     jniLibs {
       useLegacyPackaging = true
+    }
+    resources {
+      excludes +=
+        listOf(
+          "/META-INF/{AL2.0,LGPL2.1}",
+          "/META-INF/DEPENDENCIES",
+          "/META-INF/LICENSE",
+          "/META-INF/LICENSE.txt",
+          "/META-INF/license.txt",
+          "/META-INF/NOTICE",
+          "/META-INF/NOTICE.txt",
+          "/META-INF/notice.txt",
+          "/META-INF/ASL2.0",
+          "DebugProbesKt.bin",
+        )
     }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }

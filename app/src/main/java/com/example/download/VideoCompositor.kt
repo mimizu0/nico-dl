@@ -1,32 +1,37 @@
 package com.example.download
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.CanvasOverlay
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.transformer.Codec
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.example.comments.NiconiCommentRenderer
 import com.example.data.model.CommentItem
 import com.example.data.model.CommentRenderConfig
 import java.io.File
-import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 class VideoCompositor(private val context: Context) {
   @Volatile private var activeTransformer: Transformer? = null
@@ -38,20 +43,29 @@ class VideoCompositor(private val context: Context) {
     outputVideo: File,
     comments: List<CommentItem>,
     renderConfig: CommentRenderConfig,
+    onMetadataDetected: (MediaStoreExporter.VideoFileMetadata) -> Unit = {},
     onProgress: (Int) -> Unit,
   ): Result<File> {
     if (outputVideo.exists()) outputVideo.delete()
-    val (videoWidth, videoHeight) = MediaStoreExporter.readVideoResolution(inputVideo)
-    val renderer = NiconiCommentRenderer(comments, renderConfig)
-    val frameBitmap = Bitmap.createBitmap(videoWidth, videoHeight, Bitmap.Config.ARGB_8888)
-    val frameCanvas = Canvas(frameBitmap)
+    val metadata = MediaStoreExporter.readVideoMetadata(inputVideo)
+    onMetadataDetected(metadata)
 
+    val renderer = NiconiCommentRenderer(comments, renderConfig)
+    val sourceFps = metadata.frameRate.takeIf { it.isFinite() && it in 10f..120f } ?: 30f
+    val targetOperatingRate = sourceFps.roundToInt().coerceIn(10, 120)
+
+    // CanvasOverlay matches the actual post-rotation frame size and manages bitmap lifecycle safely.
     val dynamicOverlay =
-      object : BitmapOverlay() {
-        override fun getBitmap(presentationTimeUs: Long): Bitmap {
-          val currentMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
-          renderer.drawFrame(frameCanvas, videoWidth, videoHeight, currentMs)
-          return frameBitmap
+      object : CanvasOverlay(/* useInputFrameSize = */ true) {
+        override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+          val currentMs = (presentationTimeUs / 1000.0).coerceAtLeast(0.0)
+          renderer.drawFrame(
+            canvas = canvas,
+            videoWidth = canvas.width,
+            videoHeight = canvas.height,
+            currentMs = currentMs,
+            clearBeforeDraw = true,
+          )
         }
       }
 
@@ -61,6 +75,39 @@ class VideoCompositor(private val context: Context) {
       EditedMediaItem.Builder(mediaItem)
         .setEffects(Effects(emptyList(), listOf(overlayEffect)))
         .build()
+
+    // Preserve the source video's real frame rate (avoiding 24/30fps mismatch on HLS/VFR MP4s).
+    val encoderSettings =
+      VideoEncoderSettings.Builder()
+        .setEncoderPerformanceParameters(targetOperatingRate, /* priority = */ 0)
+        .setiFrameIntervalSeconds(2f)
+        .build()
+    val baseEncoderFactory =
+      DefaultEncoderFactory.Builder(context)
+        .setRequestedVideoEncoderSettings(encoderSettings)
+        .setEnableFallback(true)
+        .build()
+    val fpsPreservingFactory =
+      object : Codec.EncoderFactory {
+        override fun createForAudioEncoding(format: Format): Codec =
+          baseEncoderFactory.createForAudioEncoding(format)
+
+        override fun createForVideoEncoding(format: Format): Codec {
+          val effectiveFps =
+            if (format.frameRate <= 0f || abs(format.frameRate - sourceFps) > 2f) {
+              sourceFps
+            } else {
+              format.frameRate
+            }
+          return baseEncoderFactory.createForVideoEncoding(
+            format.buildUpon().setFrameRate(effectiveFps).build()
+          )
+        }
+
+        override fun audioNeedsEncoding(): Boolean = baseEncoderFactory.audioNeedsEncoding()
+
+        override fun videoNeedsEncoding(): Boolean = baseEncoderFactory.videoNeedsEncoding()
+      }
 
     return try {
       suspendCancellableCoroutine<File> { cont ->
@@ -72,7 +119,6 @@ class VideoCompositor(private val context: Context) {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
               pollRunnable?.let { mainHandler.removeCallbacks(it) }
               activeTransformer = null
-              frameBitmap.recycle()
               if (cont.isActive) cont.resume(outputVideo)
             }
 
@@ -83,21 +129,19 @@ class VideoCompositor(private val context: Context) {
             ) {
               pollRunnable?.let { mainHandler.removeCallbacks(it) }
               activeTransformer = null
-              frameBitmap.recycle()
+              runCatching { if (outputVideo.exists()) outputVideo.delete() }
               if (cont.isActive) cont.resumeWithException(exportException)
             }
           }
 
         mainHandler.post {
-          if (!cont.isActive) {
-            frameBitmap.recycle()
-            return@post
-          }
+          if (!cont.isActive) return@post
           try {
             val transformer =
               Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(fpsPreservingFactory)
                 .addListener(listener)
                 .build()
             activeTransformer = transformer
@@ -120,18 +164,19 @@ class VideoCompositor(private val context: Context) {
             mainHandler.postDelayed(runnable, 300L)
           } catch (e: Throwable) {
             activeTransformer = null
-            frameBitmap.recycle()
+            runCatching { if (outputVideo.exists()) outputVideo.delete() }
             if (cont.isActive) cont.resumeWithException(e)
           }
         }
 
         cont.invokeOnCancellation {
-          cancelActive(cont)
+          cancelActive(cont, outputVideo)
           pollRunnable?.let { mainHandler.removeCallbacks(it) }
         }
       }
       Result.success(outputVideo)
     } catch (e: Throwable) {
+      runCatching { if (outputVideo.exists()) outputVideo.delete() }
       Result.failure(e)
     }
   }
@@ -145,7 +190,14 @@ class VideoCompositor(private val context: Context) {
   }
 
   @OptIn(UnstableApi::class)
-  private fun cancelActive(@Suppress("UNUSED_PARAMETER") cont: CancellableContinuation<File>) {
-    cancel()
+  private fun cancelActive(
+    @Suppress("UNUSED_PARAMETER") cont: CancellableContinuation<File>,
+    outputVideo: File,
+  ) {
+    mainHandler.post {
+      runCatching { activeTransformer?.cancel() }
+      activeTransformer = null
+      runCatching { if (outputVideo.exists()) outputVideo.delete() }
+    }
   }
 }

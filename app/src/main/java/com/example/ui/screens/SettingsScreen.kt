@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,9 +78,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -485,7 +484,7 @@ fun SettingsScreen(
                   icon = Icons.Outlined.Folder,
                   title = "保存先フォルダ",
                   subtitle = "Download/nico-dl/",
-                  onClick = {},
+                  onClick = null,
                 )
                 FlatActionRow(
                   icon = Icons.Outlined.Comment,
@@ -839,14 +838,14 @@ private fun FlatActionRow(
   icon: ImageVector,
   title: String,
   subtitle: String,
-  onClick: () -> Unit,
+  onClick: (() -> Unit)?,
   trailing: (@Composable () -> Unit)? = null,
   testTag: String? = null,
 ) {
   Row(
     modifier =
       Modifier.fillMaxWidth()
-        .clickable(onClick = onClick)
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
         .padding(start = 24.dp, end = 16.dp, top = 14.dp, bottom = 14.dp)
         .let { if (testTag != null) it.testTag(testTag) else it },
     verticalAlignment = Alignment.CenterVertically,
@@ -978,30 +977,40 @@ private fun InlineCommentRenderEditor(
       ngWordsCsv = ngWords,
     )
 
-  val sampleBitmap =
-    remember(current) {
-      val bmp = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
-      NiconiCommentRenderer.drawStaticSample(Canvas(bmp), 640, 360, current)
-      bmp
-    }
+  val sampleConfig = current
 
   Column(
     modifier = Modifier.padding(horizontal = 24.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Box(
-      modifier =
-        Modifier.fillMaxWidth()
-          .aspectRatio(16f / 9f)
-          .clip(RoundedCornerShape(14.dp))
-          .background(Brush.linearGradient(listOf(Color(0xFF1F2937), Color(0xFF0F172A))))
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+      modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
     ) {
-      Image(
-        bitmap = sampleBitmap.asImageBitmap(),
-        contentDescription = "コメント描画スタイル確認",
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-      )
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Brush.linearGradient(listOf(Color(0xFF1F2937), Color(0xFF0F172A))))
+      ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          val w = size.width.toInt().coerceAtLeast(1)
+          val h = size.height.toInt().coerceAtLeast(1)
+          drawIntoCanvas { composeCanvas ->
+            val native = composeCanvas.nativeCanvas
+            native.save()
+            native.clipRect(0, 0, w, h)
+            NiconiCommentRenderer.drawStaticSample(
+              canvas = native,
+              width = w,
+              height = h,
+              config = sampleConfig,
+              clearBeforeDraw = false,
+            )
+            native.restore()
+          }
+        }
+      }
     }
     Text(
       "公式互換 683×384 ステージ（サンセリフ・静的サンプル）",

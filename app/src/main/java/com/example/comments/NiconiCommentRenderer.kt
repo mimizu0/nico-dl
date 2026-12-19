@@ -118,6 +118,12 @@ class NiconiCommentRenderer(
       }
     }
 
+    // Cache Paint state across comments in this frame (only 3 font sizes exist)
+    var lastFontSize = -1f
+    var lastBaselineOffset = 0f
+    var lastAlign: Paint.Align? = null
+    strokePaint.strokeWidth = scaledStrokeWidth
+
     for (index in low until layoutComments.size) {
       val item = layoutComments[index]
       if (item.startMs.toDouble() > currentMs) break
@@ -134,19 +140,17 @@ class NiconiCommentRenderer(
       val fillAlpha = (alphaFactor * 255f).toInt().coerceIn(0, 255)
       val strokeAlpha = (alphaFactor * config.strokeOpacity * 255f).toInt().coerceIn(0, 255)
 
-      fillPaint.textSize = scaledFontSize
+      if (scaledFontSize != lastFontSize) {
+        lastFontSize = scaledFontSize
+        fillPaint.textSize = scaledFontSize
+        strokePaint.textSize = scaledFontSize
+        val fm = fillPaint.fontMetrics
+        lastBaselineOffset = (scaledLineHeight - (fm.descent - fm.ascent)) * 0.5f - fm.ascent
+      }
       fillPaint.color = item.color
       fillPaint.alpha = fillAlpha
 
-      strokePaint.textSize = scaledFontSize
-      strokePaint.strokeWidth = scaledStrokeWidth
-      strokePaint.color =
-        if (isDarkColor(item.color)) Color.WHITE else Color.BLACK
-      strokePaint.alpha = strokeAlpha
-
-      val fontMetrics = fillPaint.fontMetrics
-      val baselineOffset = (scaledLineHeight - (fontMetrics.descent - fontMetrics.ascent)) * 0.5f - fontMetrics.ascent
-
+      val desiredAlign: Paint.Align
       val xStart: Float
       val yTop: Float
       when (item.position) {
@@ -155,29 +159,38 @@ class NiconiCommentRenderer(
           val xStage = stageDrawWidth - progress * travelTotal
           xStart = xStage * scale
           yTop = item.lineIndex * scaledLineHeight
-          fillPaint.textAlign = Paint.Align.LEFT
-          strokePaint.textAlign = Paint.Align.LEFT
+          desiredAlign = Paint.Align.LEFT
         }
         Position.UE -> {
           xStart = videoWidth * 0.5f
           yTop = item.lineIndex * scaledLineHeight
-          fillPaint.textAlign = Paint.Align.CENTER
-          strokePaint.textAlign = Paint.Align.CENTER
+          desiredAlign = Paint.Align.CENTER
         }
         Position.SHITA -> {
           xStart = videoWidth * 0.5f
           yTop = videoHeight - blockHeight - item.lineIndex * scaledLineHeight
-          fillPaint.textAlign = Paint.Align.CENTER
-          strokePaint.textAlign = Paint.Align.CENTER
+          desiredAlign = Paint.Align.CENTER
         }
       }
 
       if (yTop + blockHeight < 0 || yTop > videoHeight) continue
 
+      if (desiredAlign != lastAlign) {
+        lastAlign = desiredAlign
+        fillPaint.textAlign = desiredAlign
+        strokePaint.textAlign = desiredAlign
+      }
+
+      val drawStroke = strokeAlpha > 0 && scaledStrokeWidth > 0.2f
+      if (drawStroke) {
+        strokePaint.color = if (isDarkColor(item.color)) Color.WHITE else Color.BLACK
+        strokePaint.alpha = strokeAlpha
+      }
+
       for (lineIdx in item.lines.indices) {
         val text = item.lines[lineIdx]
-        val baselineY = yTop + lineIdx * scaledLineHeight + baselineOffset
-        if (strokeAlpha > 0 && scaledStrokeWidth > 0.2f) {
+        val baselineY = yTop + lineIdx * scaledLineHeight + lastBaselineOffset
+        if (drawStroke) {
           canvas.drawText(text, xStart, baselineY, strokePaint)
         }
         canvas.drawText(text, xStart, baselineY, fillPaint)
@@ -374,7 +387,13 @@ class NiconiCommentRenderer(
     /**
      * Static style preview helper for Settings (NOT a video player).
      */
-    fun drawStaticSample(canvas: Canvas, width: Int, height: Int, config: CommentRenderConfig) {
+    fun drawStaticSample(
+      canvas: Canvas,
+      width: Int,
+      height: Int,
+      config: CommentRenderConfig,
+      clearBeforeDraw: Boolean = true,
+    ) {
       val sample =
         listOf(
           CommentItem("1", 1, 0L, "うぽつ！公式互換レンダリング", listOf("ue", "yellow", "big")),
@@ -385,7 +404,7 @@ class NiconiCommentRenderer(
           CommentItem("6", 6, 1500L, "縁取りとサイズ倍率も反映されます", listOf("pink")),
         )
       val renderer = NiconiCommentRenderer(sample, config)
-      renderer.drawFrame(canvas, width, height, currentMs = 2000L)
+      renderer.drawFrame(canvas, width, height, currentMs = 2000L, clearBeforeDraw = clearBeforeDraw)
     }
   }
 }

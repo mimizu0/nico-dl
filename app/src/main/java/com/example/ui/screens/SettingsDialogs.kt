@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -23,6 +25,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -128,6 +132,16 @@ fun WebViewLoginDialog(
   var statusText by remember { mutableStateOf("ニコニコにログイン後「Cookieを取得」を押してください") }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
+  DisposableEffect(Unit) {
+    onDispose {
+      runCatching {
+        webViewRef?.stopLoading()
+        webViewRef?.destroy()
+      }
+      webViewRef = null
+    }
+  }
+
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("ニコニコ ログイン") },
@@ -168,7 +182,6 @@ fun WebViewLoginDialog(
               ?.trim()
           if (!session.isNullOrBlank()) {
             onCookieCaptured(session)
-            webViewRef?.destroy()
             onDismiss()
           } else {
             statusText = "user_session が見つかりません。ログイン完了後に再度押してください。"
@@ -412,6 +425,16 @@ fun AppRepoEditDialog(
           label = { Text("例: mimizu0/nico-dl") },
           singleLine = true,
           isError = !valid,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+          keyboardActions =
+            KeyboardActions(
+              onDone = {
+                if (valid) {
+                  onSave(value.trim())
+                  onDismiss()
+                }
+              }
+            ),
           supportingText = if (!valid) {
             { Text("owner/repo 形式で入力してください") }
           } else null,

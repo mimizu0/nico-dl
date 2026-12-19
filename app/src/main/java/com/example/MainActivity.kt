@@ -4,10 +4,12 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -43,6 +45,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -83,6 +86,18 @@ class MainActivity : ComponentActivity() {
           ThemeMode.DARK -> true
         }
       val inPip by isInPipModeState
+
+      DisposableEffect(isDark) {
+        enableEdgeToEdge(
+          statusBarStyle =
+            if (isDark) SystemBarStyle.dark(Color.TRANSPARENT)
+            else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+          navigationBarStyle =
+            if (isDark) SystemBarStyle.dark(Color.TRANSPARENT)
+            else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
+        onDispose {}
+      }
 
       NicoDlpTheme(darkTheme = isDark, dynamicColor = settings.dynamicColor) {
         NicoDlpApp(viewModel = viewModel, isInPictureInPictureMode = inPip)

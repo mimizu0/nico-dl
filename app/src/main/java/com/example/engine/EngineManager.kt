@@ -13,6 +13,7 @@ import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +29,14 @@ import org.json.JSONObject
 class EngineManager(
   private val context: Context,
   private val settingsStore: SettingsStore,
-  private val httpClient: OkHttpClient = OkHttpClient(),
+  private val httpClient: OkHttpClient =
+    OkHttpClient.Builder()
+      .connectTimeout(15, TimeUnit.SECONDS)
+      .readTimeout(30, TimeUnit.SECONDS)
+      .writeTimeout(15, TimeUnit.SECONDS)
+      .followRedirects(true)
+      .retryOnConnectionFailure(true)
+      .build(),
 ) {
   companion object {
     const val BUNDLED_YTDL_ANDROID_VERSION = "0.18.1"
