@@ -65,7 +65,8 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
   private val repository = app.repository
   private val settingsStore = app.settingsStore
   private val engineManager = app.engineManager
-  private val downloadEngine = DownloadEngine(application, settingsStore)
+  private val downloadEngine =
+    DownloadEngine(application, settingsStore, engineManager::getPluginBinaryPath)
 
   val settings: StateFlow<AppSettings> =
     settingsStore.settings.stateIn(

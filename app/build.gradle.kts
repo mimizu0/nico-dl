@@ -9,24 +9,35 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.nicodl"
+    applicationId = "com.aistudio.nicodlp.kxrqmt"
     minSdk = 24
     targetSdk = 37
     versionCode = 4
     versionName = "4.0"
 
     val rawGithubRepo =
-      (System.getenv("GITHUB_REPOSITORY")
-        ?: findProperty("GITHUB_REPO")?.toString()
-        ?: "")
+      (System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
+        ?: findProperty("GITHUB_REPO")?.toString()?.takeIf { it.isNotBlank() }
+        ?: "mimizu0/nico-dl")
         .trim()
     val safeGithubRepo =
-      if (Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(rawGithubRepo)) rawGithubRepo else ""
+      if (Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(rawGithubRepo)) rawGithubRepo else "mimizu0/nico-dl"
     buildConfigField("String", "GITHUB_REPO", "\"$safeGithubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    val abiOverride = findProperty("abiFilters")?.toString()
+    val isAssembleReleaseOnly =
+      gradle.startParameter.taskNames.any { it.contains("assembleRelease", ignoreCase = true) } &&
+        gradle.startParameter.taskNames.none { it.contains("bundleRelease", ignoreCase = true) }
+    val resolvedAbis =
+      when {
+        !abiOverride.isNullOrBlank() ->
+          abiOverride.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        isAssembleReleaseOnly -> listOf("arm64-v8a")
+        else -> listOf("arm64-v8a", "x86_64")
+      }
     ndk {
-      abiFilters += listOf("arm64-v8a", "x86_64")
+      abiFilters += resolvedAbis
     }
   }
 
@@ -51,7 +62,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -107,8 +119,9 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
   implementation(libs.youtubedl.library)
-  implementation(libs.youtubedl.ffmpeg)
-  implementation(libs.youtubedl.aria2c)
+  // FFmpeg and aria2c are loaded from optional plugin APKs after install to keep the base APK small.
+  // implementation(libs.youtubedl.ffmpeg)
+  // implementation(libs.youtubedl.aria2c)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)

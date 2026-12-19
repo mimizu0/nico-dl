@@ -12,6 +12,7 @@ import com.example.NicoDlpApplication
 import com.example.data.db.DownloadTaskEntity
 import com.example.data.model.CommentItem
 import com.example.data.model.CommentRenderConfig
+import com.example.data.model.ComponentId
 import com.example.data.model.FilenameTemplate
 import com.example.data.model.OutputMode
 import com.example.data.model.TaskStatus
@@ -62,7 +63,7 @@ class DownloadService : Service() {
     super.onCreate()
     NotificationHelper.ensureChannels(this)
     val app = application as NicoDlpApplication
-    downloadEngine = DownloadEngine(this, app.settingsStore)
+    downloadEngine = DownloadEngine(this, app.settingsStore, app.engineManager::getPluginBinaryPath)
     compositor = VideoCompositor(this)
   }
 
@@ -164,11 +165,12 @@ class DownloadService : Service() {
       }
 
       // 2. Download video via yt-dlp (+ optional aria2c with fallback)
+      val hasAria2c = app.engineManager.getPluginBinaryPath(ComponentId.ARIA2C) != null
       task =
         task.copy(
           status = TaskStatus.DOWNLOADING_VIDEO,
           phaseMessage =
-            if (task.useAria2c) "動画をダウンロード中（aria2c）…" else "動画をダウンロード中…",
+            if (task.useAria2c && hasAria2c) "動画をダウンロード中（aria2c）…" else "動画をダウンロード中…",
           progressPercent = 5,
         )
       app.repository.updateTask(task)

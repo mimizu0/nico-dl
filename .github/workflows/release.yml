@@ -7,9 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name (e.g. v3.1). Leave empty to use v<versionName> from app/build.gradle.kts.'
+        description: 'Release tag name (e.g. v4.1). Leave empty to use v<versionName> from app/build.gradle.kts.'
         required: false
         default: ''
+      draft:
+        description: 'Create as Draft release so you can test the APK before publishing'
+        type: boolean
+        required: false
+        default: true
+      prerelease:
+        description: 'Mark release as Pre-release'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -35,6 +45,9 @@ jobs:
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
@@ -46,8 +59,20 @@ jobs:
           else
             TAG="v${GRADLE_VERSION}"
           fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRAFT" = "false" ]; then
+            DRAFT="false"
+          else
+            DRAFT="true"
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_PRERELEASE" = "true" ]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "gradle_version=${GRADLE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           if [ "$TAG" != "v${GRADLE_VERSION}" ]; then
             echo "::warning::Tag (${TAG}) does not match versionName (v${GRADLE_VERSION}) in app/build.gradle.kts"
           fi
@@ -70,7 +95,7 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
-      - name: Build signed release APK
+      - name: Build signed release APK (arm64-v8a)
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -94,11 +119,20 @@ jobs:
           (cd "$OUT_DIR" && sha256sum "nico-dl-${TAG}.apk" > "nico-dl-${TAG}.apk.sha256")
           ls -lh "$OUT_DIR"
 
-      - name: Publish GitHub Release
+      - name: Upload release APK artifact for pre-publish testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: nico-dl-${{ steps.meta.outputs.tag }}
+          path: ${{ runner.temp }}/release_assets/*
+          retention-days: 14
+
+      - name: Create GitHub Release (Draft by default)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: nico-dl ${{ steps.meta.outputs.tag }}
+          draft: ${{ steps.meta.outputs.draft == 'true' }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |
             ${{ runner.temp }}/release_assets/nico-dl-${{ steps.meta.outputs.tag }}.apk

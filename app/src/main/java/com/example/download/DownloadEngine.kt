@@ -2,6 +2,7 @@ package com.example.download
 
 import android.content.Context
 import com.example.data.model.AppSettings
+import com.example.data.model.ComponentId
 import com.example.data.model.QualityPreset
 import com.example.data.model.UrlParser
 import com.example.data.model.VideoMetadata
@@ -16,6 +17,7 @@ import org.json.JSONObject
 class DownloadEngine(
   private val context: Context,
   private val settingsStore: SettingsStore,
+  private val resolvePluginBinary: (ComponentId) -> String? = { null },
 ) {
   data class ProgressUpdate(
     val percent: Int,
@@ -117,12 +119,37 @@ class DownloadEngine(
     withContext(Dispatchers.IO) {
       workDir.mkdirs()
       val outputTemplate = File(workDir, "short_%(id)s.%(ext)s").absolutePath
+      val ffmpegPath = resolvePluginBinary(ComponentId.FFMPEG)
+      val aria2cPath = resolvePluginBinary(ComponentId.ARIA2C)
+      val effectiveAria2c = useAria2c && aria2cPath != null
+      if (useAria2c && aria2cPath == null) {
+        onProgress(
+          ProgressUpdate(
+            percent = 0,
+            speedText = "",
+            etaText = "",
+            logLine = "[info] aria2c プラグイン未導入のため標準ダウンローダを使用します。",
+          )
+        )
+      }
+      if (ffmpegPath == null) {
+        onProgress(
+          ProgressUpdate(
+            percent = 0,
+            speedText = "",
+            etaText = "",
+            logLine = "[info] FFmpeg プラグイン未導入のため単一ストリーム取得を試行します（HLS/結合が必要な動画は設定から FFmpeg プラグインを導入してください）。",
+          )
+        )
+      }
+
       val firstAttempt =
         runVideoDownload(
           url = url,
           outputTemplate = outputTemplate,
           quality = quality,
-          useAria2c = useAria2c,
+          aria2cPath = if (effectiveAria2c) aria2cPath else null,
+          ffmpegPath = ffmpegPath,
           settings = settings,
           templateArgs = templateArgs,
           processId = processId,
@@ -135,7 +162,7 @@ class DownloadEngine(
       }
 
       // Automatic fallback from aria2c -> standard yt-dlp downloader (e.g., for HLS streams)
-      if (useAria2c) {
+      if (effectiveAria2c) {
         onProgress(
           ProgressUpdate(
             percent = 0,
@@ -149,7 +176,8 @@ class DownloadEngine(
             url = url,
             outputTemplate = outputTemplate,
             quality = quality,
-            useAria2c = false,
+            aria2cPath = null,
+            ffmpegPath = ffmpegPath,
             settings = settings,
             templateArgs = templateArgs,
             processId = "${processId}_fb",
@@ -160,22 +188,40 @@ class DownloadEngine(
           return@withContext Result.success(fbFile)
         }
         return@withContext Result.failure(
-          fallbackAttempt.exceptionOrNull()
-            ?: IllegalStateException("ダウンロードした動画ファイルが見つかりません")
+          enrichMissingFfmpegError(
+            fallbackAttempt.exceptionOrNull()
+              ?: IllegalStateException("ダウンロードした動画ファイルが見つかりません"),
+            ffmpegPath == null,
+          )
         )
       }
 
       Result.failure(
-        firstAttempt.exceptionOrNull()
-          ?: IllegalStateException("ダウンロードした動画ファイルが見つかりません")
+        enrichMissingFfmpegError(
+          firstAttempt.exceptionOrNull()
+            ?: IllegalStateException("ダウンロードした動画ファイルが見つかりません"),
+          ffmpegPath == null,
+        )
       )
     }
+
+  private fun enrichMissingFfmpegError(error: Throwable, ffmpegMissing: Boolean): Throwable {
+    val msg = error.message.orEmpty()
+    if (ffmpegMissing && (msg.contains("ffmpeg", ignoreCase = true) || msg.contains("merge", ignoreCase = true) || msg.contains("hls", ignoreCase = true))) {
+      return IllegalStateException(
+        "この動画の変換・結合には FFmpeg プラグインが必要です。設定 → 全般 → FFmpeg からプラグインを導入して再試行してください。\n($msg)",
+        error,
+      )
+    }
+    return error
+  }
 
   private suspend fun runVideoDownload(
     url: String,
     outputTemplate: String,
     quality: QualityPreset,
-    useAria2c: Boolean,
+    aria2cPath: String?,
+    ffmpegPath: String?,
     settings: AppSettings,
     templateArgs: String,
     processId: String,
@@ -185,14 +231,19 @@ class DownloadEngine(
       settingsStore.withTempCookiesFile { cookieFile ->
         val req =
           YoutubeDLRequest(url).apply {
-            addOption("-f", quality.formatSelector)
-            addOption("--merge-output-format", "mp4")
+            if (ffmpegPath != null) {
+              addOption("-f", quality.formatSelector)
+              addOption("--merge-output-format", "mp4")
+              addOption("--ffmpeg-location", ffmpegPath)
+            } else {
+              addOption("-f", "best[ext=mp4]/best")
+            }
             addOption("--throttled-rate", "100K")
             addOption("--no-playlist")
             addOption("--newline")
             addOption("-o", outputTemplate)
-            if (useAria2c) {
-              addOption("--downloader", "libaria2c.so")
+            if (aria2cPath != null) {
+              addOption("--downloader", aria2cPath)
               addOption(
                 "--downloader-args",
                 "aria2c:-x ${settings.aria2cConnections} -s ${settings.aria2cSplit} -k 1M",

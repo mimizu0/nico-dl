@@ -756,10 +756,13 @@ fun SettingsScreen(
   }
 
   pluginPickerFor?.let { cid ->
+    val info = components[cid]
     PluginPickerDialog(
       componentId = cid,
-      currentPluginPkg = components[cid]?.pluginPackageName,
+      currentPluginPkg = info?.pluginPackageName,
       plugins = availablePlugins[cid].orEmpty(),
+      downloadUrl = info?.updateUrl,
+      onOpenDownloadUrl = { url -> onOpenExternal(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
       onDismiss = { pluginPickerFor = null },
       onSelect = { pkg -> onSelectPlugin(cid, pkg) },
     )

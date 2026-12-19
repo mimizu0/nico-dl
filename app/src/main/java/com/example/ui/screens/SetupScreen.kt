@@ -78,7 +78,7 @@ fun SetupScreen(
           style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Normal),
         )
         Text(
-          text = "yt-dlp・Python・FFmpeg・aria2c を準備して、最新版の yt-dlp をアプリ内に導入します。",
+          text = "軽量化のため本体には Python・yt-dlp のみを同梱しています。FFmpeg / aria2c は導入後に「設定 → 全般」からプラグイン APK として追加できます。",
           style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

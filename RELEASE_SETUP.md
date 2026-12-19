@@ -59,7 +59,7 @@ export KEY_PASSWORD='your-key-password'
 # 別フォルダに置く場合のみ指定
 # export KEYSTORE_PATH="$HOME/.android-keys/my-upload-key.jks"
 # 更新確認用のリポジトリをローカルビルドにも埋め込む場合
-# export GITHUB_REPOSITORY="yourname/nico-dl"
+# export GITHUB_REPOSITORY="mimizu0/nico-dl"
 
 ./gradlew :app:assembleRelease
 ```
@@ -76,6 +76,26 @@ git tag v3.1
 git push origin main --tags
 ```
 
-3. `.github/workflows/release.yml` が自動実行され、署名済み `nico-dl-v4.1.apk` と `nico-dl-v4.1.apk.sha256` が GitHub Releases に公開されます。
-4. Actions でビルドされた APK には `GITHUB_REPOSITORY`（`owner/repo`）が自動で埋め込まれるため、その APK を導入すれば以降はアプリ内更新確認が自動動作します（**設定 → 全般 → nico-dl アプリ → 歯車** から手動で変更することも可能です）。
-5. 通常のコミット（push）や Pull Request ごとには `.github/workflows/build.yml` が自動実行され、ユニットテストとデバッグ APK のビルド・Artifact 保存が行われます。
+3. `.github/workflows/release.yml` が自動実行され、署名済み `nico-dl-<tag>.apk`（`arm64-v8a`・R8 最適化済み）と `.sha256` が **Draft（下書き）Release** および Actions Artifact として出力されます。
+4. 実機で APK を確認して問題なければ、GitHub の Releases ページから該当 Draft を開いて **Publish release** を押すと公開され、アプリ内更新確認の対象になります（`workflow_dispatch` 実行時に `draft: false` を選べば即時公開も可能です）。
+5. 通常のコミット（push）ごとには `.github/workflows/build.yml` が自動実行され、ユニットテストと署名済みリリース APK（Artifact 保存）が生成されます。
+   - エミュレータ用など `x86_64` も含めたい場合は `./gradlew :app:assembleRelease -PabiFilters=arm64-v8a,x86_64` を指定できます。
+   - Actions でビルドされた APK には `GITHUB_REPOSITORY`（`mimizu0/nico-dl` 等）が自動で埋め込まれます。
+
+---
+
+## 4. FFmpeg / aria2c プラグイン（APK 軽量化）
+
+本体 APK には **Python・`yt-dlp` のみ**を同梱し、`FFmpeg` / `aria2c` は同梱から外しています（`arm64-v8a` リリース APK を大幅に軽量化）。
+
+Android 10+（SELinux W^X）ではアプリ領域にダウンロードした実行バイナリを直接起動できないため、必要な場合のみ別 APK プラグインを導入して利用します：
+
+| コンポーネント | 検出 Intent Action | 必要な `.so` ファイル名 |
+| --- | --- | --- |
+| FFmpeg | `com.nicodlp.plugin.FFMPEG` | `libffmpeg.so` |
+| aria2c | `com.nicodlp.plugin.ARIA2C` | `libaria2c.so` |
+| Python（任意差替） | `com.nicodlp.plugin.PYTHON` | `libpython.so` / `libpython3.so` |
+
+- プラグイン APK を `mimizu0/nico-dl` の GitHub Releases に公開しておくと、アプリ内の **設定 → 全般 → FFmpeg / aria2c → 配布ページを開く** からブラウザで取得できます（Google Play 準拠のため `REQUEST_INSTALL_PACKAGES` は未使用）。
+- 導入後は **設定 → 全般 → プラグインを再スキャン** で自動検出され、`yt-dlp` に `--ffmpeg-location` / `--downloader` として自動で渡されます。
+

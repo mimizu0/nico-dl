@@ -9,8 +9,6 @@ import com.example.data.model.ComponentInfo
 import com.example.data.model.ComponentSource
 import com.example.data.model.UpdateChannel
 import com.example.data.prefs.SettingsStore
-import com.yausername.aria2c.Aria2c
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -72,16 +70,18 @@ class EngineManager(
         ComponentId.FFMPEG to
           ComponentInfo(
             id = ComponentId.FFMPEG,
-            installedVersion = "同梱（$BUNDLED_YTDL_ANDROID_VERSION）",
-            source = ComponentSource.BUNDLED,
+            installedVersion = "未導入（プラグインで追加）",
+            source = ComponentSource.MISSING,
             canDirectUpdate = false,
+            updateUrl = "https://github.com/mimizu0/nico-dl/releases",
           ),
         ComponentId.ARIA2C to
           ComponentInfo(
             id = ComponentId.ARIA2C,
-            installedVersion = "同梱（$BUNDLED_YTDL_ANDROID_VERSION）",
-            source = ComponentSource.BUNDLED,
+            installedVersion = "未導入（任意・プラグインで追加）",
+            source = ComponentSource.MISSING,
             canDirectUpdate = false,
+            updateUrl = "https://github.com/mimizu0/nico-dl/releases",
           ),
       )
     )
@@ -117,17 +117,9 @@ class EngineManager(
       initMutex.withLock {
         try {
           if (!runtimeInitialized) {
-            onStepProgress("Python / yt-dlp ランタイムを展開中…", 0.2f)
-            appendLog("Initializing YoutubeDL runtime...")
+            onStepProgress("Python / yt-dlp ランタイムを展開中…", 0.35f)
+            appendLog("Initializing YoutubeDL (Python) runtime...")
             YoutubeDL.getInstance().init(context)
-
-            onStepProgress("FFmpeg バイナリを展開中…", 0.45f)
-            appendLog("Initializing FFmpeg...")
-            FFmpeg.getInstance().init(context)
-
-            onStepProgress("aria2c 並列ダウンローダを展開中…", 0.65f)
-            appendLog("Initializing aria2c...")
-            Aria2c.getInstance().init(context)
 
             runtimeInitialized = true
             _isInitialized.value = true
@@ -179,30 +171,71 @@ class EngineManager(
         )
       _availablePlugins.value = discovered
 
-      applyPluginInfo(ComponentId.PYTHON, settings.preferredPythonPlugin, "3.x")
-      applyPluginInfo(ComponentId.FFMPEG, settings.preferredFfmpegPlugin, "bundled")
-      applyPluginInfo(ComponentId.ARIA2C, settings.preferredAria2cPlugin, "bundled")
+      val releasesUrl = getPluginReleasesUrl(settings.appUpdateRepo)
+      applyPluginInfo(ComponentId.PYTHON, settings.preferredPythonPlugin, isBundled = true, fallbackUrl = null)
+      applyPluginInfo(ComponentId.FFMPEG, settings.preferredFfmpegPlugin, isBundled = false, fallbackUrl = releasesUrl)
+      applyPluginInfo(ComponentId.ARIA2C, settings.preferredAria2cPlugin, isBundled = false, fallbackUrl = releasesUrl)
     }
 
-  private fun applyPluginInfo(id: ComponentId, preferredPkg: String, fallbackPrefix: String) {
+  private fun applyPluginInfo(
+    id: ComponentId,
+    preferredPkg: String,
+    isBundled: Boolean,
+    fallbackUrl: String?,
+  ) {
     val selected = pluginLoader.resolveSelectedPlugin(id, preferredPkg)
     updateComponent(id) { current ->
-      if (selected != null && preferredPkg != "__bundled__") {
-        current.copy(
-          installedVersion = "${selected.versionName}（${selected.label}）",
-          source = ComponentSource.PLUGIN_APK,
-          pluginPackageName = selected.packageName,
-          pluginNativeLibDir = selected.nativeLibDir,
-        )
-      } else {
-        current.copy(
-          installedVersion = "$fallbackPrefix（$BUNDLED_YTDL_ANDROID_VERSION 同梱）",
-          source = ComponentSource.BUNDLED,
-          pluginPackageName = null,
-          pluginNativeLibDir = null,
-        )
+      when {
+        selected != null && preferredPkg != "__none__" && (!isBundled || preferredPkg != "__bundled__") -> {
+          current.copy(
+            installedVersion = "${selected.versionName}（${selected.label}）",
+            source = ComponentSource.PLUGIN_APK,
+            pluginPackageName = selected.packageName,
+            pluginNativeLibDir = selected.nativeLibDir,
+            updateUrl = fallbackUrl ?: current.updateUrl,
+          )
+        }
+        isBundled -> {
+          current.copy(
+            installedVersion = "3.x（$BUNDLED_YTDL_ANDROID_VERSION 同梱）",
+            source = ComponentSource.BUNDLED,
+            pluginPackageName = null,
+            pluginNativeLibDir = null,
+          )
+        }
+        else -> {
+          current.copy(
+            installedVersion =
+              if (id == ComponentId.FFMPEG) "未導入（プラグインで追加）"
+              else "未導入（任意・プラグインで追加）",
+            source = ComponentSource.MISSING,
+            pluginPackageName = null,
+            pluginNativeLibDir = null,
+            updateUrl = fallbackUrl ?: current.updateUrl,
+          )
+        }
       }
     }
+  }
+
+  fun getPluginBinaryPath(componentId: ComponentId): String? {
+    val binaryNames =
+      when (componentId) {
+        ComponentId.FFMPEG -> listOf("libffmpeg.so")
+        ComponentId.ARIA2C -> listOf("libaria2c.so")
+        ComponentId.PYTHON -> listOf("libpython.so", "libpython3.so")
+        ComponentId.YTDLP -> return null
+      }
+    val dir = _components.value[componentId]?.pluginNativeLibDir ?: return null
+    return binaryNames
+      .map { File(dir, it) }
+      .firstOrNull { it.exists() }
+      ?.absolutePath
+  }
+
+  fun getPluginReleasesUrl(configuredRepo: String = ""): String {
+    val repo = resolveAppRepo(configuredRepo).ifBlank { "mimizu0/nico-dl" }
+    return "https://github.com/$repo/releases"
   }
 
   suspend fun selectPluginSource(componentId: ComponentId, packageNameOrBundled: String) {
@@ -230,10 +263,8 @@ class EngineManager(
     }
     if (cachedLatestRuntime.isNotBlank()) {
       val hasRuntimeUpdate = isNewerVersion(cachedLatestRuntime, BUNDLED_YTDL_ANDROID_VERSION)
-      listOf(ComponentId.PYTHON, ComponentId.FFMPEG, ComponentId.ARIA2C).forEach { id ->
-        updateComponent(id) {
-          it.copy(latestVersion = cachedLatestRuntime, updateAvailable = hasRuntimeUpdate)
-        }
+      updateComponent(ComponentId.PYTHON) {
+        it.copy(latestVersion = cachedLatestRuntime, updateAvailable = hasRuntimeUpdate)
       }
     }
 
@@ -403,15 +434,13 @@ class EngineManager(
           )
         }
 
-        listOf(ComponentId.PYTHON, ComponentId.FFMPEG, ComponentId.ARIA2C).forEach { id ->
-          updateComponent(id) {
-            it.copy(
-              latestVersion = runtimeLatest,
-              updateAvailable = runtimeHasUpdate,
-              updateUrl = runtimeHtmlUrl,
-              lastError = null,
-            )
-          }
+        updateComponent(ComponentId.PYTHON) {
+          it.copy(
+            latestVersion = runtimeLatest,
+            updateAvailable = runtimeHasUpdate,
+            updateUrl = runtimeHtmlUrl,
+            lastError = null,
+          )
         }
 
         val appResult = checkAppUpdateInternal(settings, notifyUser)
@@ -428,7 +457,7 @@ class EngineManager(
             if (ytHasUpdate) append("yt-dlp $ytLatest が利用可能です。")
             if (runtimeHasUpdate) {
               if (isNotEmpty()) append(" ")
-              append("ランタイム $runtimeLatest（Python/FFmpeg/aria2c）も更新があります。")
+              append("Python ランタイム $runtimeLatest も更新があります。")
             }
           }
           NotificationHelper.showUpdateNotification(
