@@ -1,0 +1,6 @@
+{
+  "name": "nico-dlp",
+  "description": "ニコニコ動画のコメ付き / 非コメ付き MP4 ダウンロードとコンポーネント単体更新に対応した Material 3 アプリ",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

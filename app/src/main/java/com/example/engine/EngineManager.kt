@@ -1,0 +1,460 @@
+package com.example.engine
+
+import android.content.Context
+import com.example.data.model.AvailablePluginOption
+import com.example.data.model.ComponentId
+import com.example.data.model.ComponentInfo
+import com.example.data.model.ComponentSource
+import com.example.data.model.UpdateChannel
+import com.example.data.prefs.SettingsStore
+import com.yausername.aria2c.Aria2c
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+
+class EngineManager(
+  private val context: Context,
+  private val settingsStore: SettingsStore,
+  private val httpClient: OkHttpClient = OkHttpClient(),
+) {
+  companion object {
+    const val BUNDLED_YTDL_ANDROID_VERSION = "0.18.1"
+    const val YTDLP_STABLE_API = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
+    const val YTDLP_NIGHTLY_API =
+      "https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest"
+    const val YTDLP_MASTER_API =
+      "https://api.github.com/repos/yt-dlp/yt-dlp-master-builds/releases/latest"
+    const val RUNTIME_RELEASES_API =
+      "https://api.github.com/repos/yausername/youtubedl-android/releases/latest"
+  }
+
+  val pluginLoader = ComponentPluginLoader(context)
+  private val initMutex = Mutex()
+  private var runtimeInitialized = false
+
+  private val _isInitialized = MutableStateFlow(false)
+  val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+  private val _setupLog = MutableStateFlow("")
+  val setupLog: StateFlow<String> = _setupLog.asStateFlow()
+
+  private val _components =
+    MutableStateFlow(
+      mapOf(
+        ComponentId.YTDLP to
+          ComponentInfo(
+            id = ComponentId.YTDLP,
+            installedVersion = "未準備",
+            source = ComponentSource.BUNDLED,
+            canDirectUpdate = true,
+          ),
+        ComponentId.PYTHON to
+          ComponentInfo(
+            id = ComponentId.PYTHON,
+            installedVersion = "3.x（$BUNDLED_YTDL_ANDROID_VERSION 同梱）",
+            source = ComponentSource.BUNDLED,
+            canDirectUpdate = false,
+          ),
+        ComponentId.FFMPEG to
+          ComponentInfo(
+            id = ComponentId.FFMPEG,
+            installedVersion = "同梱（$BUNDLED_YTDL_ANDROID_VERSION）",
+            source = ComponentSource.BUNDLED,
+            canDirectUpdate = false,
+          ),
+        ComponentId.ARIA2C to
+          ComponentInfo(
+            id = ComponentId.ARIA2C,
+            installedVersion = "同梱（$BUNDLED_YTDL_ANDROID_VERSION）",
+            source = ComponentSource.BUNDLED,
+            canDirectUpdate = false,
+          ),
+      )
+    )
+  val components: StateFlow<Map<ComponentId, ComponentInfo>> = _components.asStateFlow()
+
+  private val _availablePlugins =
+    MutableStateFlow<Map<ComponentId, List<AvailablePluginOption>>>(emptyMap())
+  val availablePlugins: StateFlow<Map<ComponentId, List<AvailablePluginOption>>> =
+    _availablePlugins.asStateFlow()
+
+  private val _isCheckingUpdates = MutableStateFlow(false)
+  val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+
+  private val _certifiVersion = MutableStateFlow("同梱 / 標準")
+  val certifiVersion: StateFlow<String> = _certifiVersion.asStateFlow()
+
+  suspend fun initializeRuntime(
+    installLatestYtDlp: Boolean = false,
+    channel: UpdateChannel = UpdateChannel.STABLE,
+    onStepProgress: (String, Float) -> Unit = { _, _ -> },
+  ): Result<Unit> =
+    withContext(Dispatchers.IO) {
+      initMutex.withLock {
+        try {
+          if (!runtimeInitialized) {
+            onStepProgress("Python / yt-dlp ランタイムを展開中…", 0.2f)
+            appendLog("Initializing YoutubeDL runtime...")
+            YoutubeDL.getInstance().init(context)
+
+            onStepProgress("FFmpeg バイナリを展開中…", 0.45f)
+            appendLog("Initializing FFmpeg...")
+            FFmpeg.getInstance().init(context)
+
+            onStepProgress("aria2c 並列ダウンローダを展開中…", 0.65f)
+            appendLog("Initializing aria2c...")
+            Aria2c.getInstance().init(context)
+
+            runtimeInitialized = true
+            _isInitialized.value = true
+          }
+
+          onStepProgress("プラグインを検出中…", 0.78f)
+          refreshPluginDiscovery()
+
+          val installedYtDlp = readInstalledYtDlpVersion()
+          updateComponent(ComponentId.YTDLP) {
+            it.copy(
+              installedVersion = installedYtDlp.ifBlank { "同梱版" },
+              source =
+                if (installedYtDlp.isNotBlank() && isYtDlpUpdatedMarkerPresent()) {
+                  ComponentSource.DIRECT_UPDATE
+                } else {
+                  ComponentSource.BUNDLED
+                },
+            )
+          }
+
+          if (installLatestYtDlp) {
+            onStepProgress("最新の yt-dlp（${channel.label}）を確認・取得中…", 0.9f)
+            val updateRes = updateYtDlp(channel)
+            if (updateRes.isFailure) {
+              appendLog("Online yt-dlp update skipped: ${updateRes.exceptionOrNull()?.message}")
+            }
+          }
+
+          refreshComponentMetadataFromCache()
+          onStepProgress("セットアップ完了", 1.0f)
+          Result.success(Unit)
+        } catch (e: Throwable) {
+          appendLog("Init failed: ${e.message}")
+          updateComponent(ComponentId.YTDLP) { it.copy(lastError = e.message) }
+          Result.failure(e)
+        }
+      }
+    }
+
+  suspend fun refreshPluginDiscovery() =
+    withContext(Dispatchers.IO) {
+      val settings = settingsStore.getCurrentSettings()
+      val discovered =
+        mapOf(
+          ComponentId.PYTHON to pluginLoader.discoverPlugins(ComponentId.PYTHON),
+          ComponentId.FFMPEG to pluginLoader.discoverPlugins(ComponentId.FFMPEG),
+          ComponentId.ARIA2C to pluginLoader.discoverPlugins(ComponentId.ARIA2C),
+        )
+      _availablePlugins.value = discovered
+
+      applyPluginInfo(ComponentId.PYTHON, settings.preferredPythonPlugin, "3.x")
+      applyPluginInfo(ComponentId.FFMPEG, settings.preferredFfmpegPlugin, "bundled")
+      applyPluginInfo(ComponentId.ARIA2C, settings.preferredAria2cPlugin, "bundled")
+    }
+
+  private fun applyPluginInfo(id: ComponentId, preferredPkg: String, fallbackPrefix: String) {
+    val selected = pluginLoader.resolveSelectedPlugin(id, preferredPkg)
+    updateComponent(id) { current ->
+      if (selected != null && preferredPkg != "__bundled__") {
+        current.copy(
+          installedVersion = "${selected.versionName}（${selected.label}）",
+          source = ComponentSource.PLUGIN_APK,
+          pluginPackageName = selected.packageName,
+          pluginNativeLibDir = selected.nativeLibDir,
+        )
+      } else {
+        current.copy(
+          installedVersion = "$fallbackPrefix（$BUNDLED_YTDL_ANDROID_VERSION 同梱）",
+          source = ComponentSource.BUNDLED,
+          pluginPackageName = null,
+          pluginNativeLibDir = null,
+        )
+      }
+    }
+  }
+
+  suspend fun selectPluginSource(componentId: ComponentId, packageNameOrBundled: String) {
+    when (componentId) {
+      ComponentId.PYTHON -> settingsStore.updatePreferredPlugins(pythonPkg = packageNameOrBundled)
+      ComponentId.FFMPEG -> settingsStore.updatePreferredPlugins(ffmpegPkg = packageNameOrBundled)
+      ComponentId.ARIA2C -> settingsStore.updatePreferredPlugins(aria2cPkg = packageNameOrBundled)
+      ComponentId.YTDLP -> Unit
+    }
+    refreshPluginDiscovery()
+  }
+
+  private suspend fun refreshComponentMetadataFromCache() {
+    val (cachedCurrent, cachedLatestYtDlp, cachedLatestRuntime) = settingsStore.getCachedVersions()
+    val effectiveCurrent = readInstalledYtDlpVersion().ifBlank { cachedCurrent }
+    if (effectiveCurrent.isNotBlank()) {
+      updateComponent(ComponentId.YTDLP) {
+        it.copy(
+          installedVersion = effectiveCurrent,
+          latestVersion = cachedLatestYtDlp.ifBlank { null },
+          updateAvailable =
+            cachedLatestYtDlp.isNotBlank() && isNewerVersion(cachedLatestYtDlp, effectiveCurrent),
+        )
+      }
+    }
+    if (cachedLatestRuntime.isNotBlank()) {
+      val hasRuntimeUpdate = isNewerVersion(cachedLatestRuntime, BUNDLED_YTDL_ANDROID_VERSION)
+      listOf(ComponentId.PYTHON, ComponentId.FFMPEG, ComponentId.ARIA2C).forEach { id ->
+        updateComponent(id) {
+          it.copy(latestVersion = cachedLatestRuntime, updateAvailable = hasRuntimeUpdate)
+        }
+      }
+    }
+  }
+
+  fun readInstalledYtDlpVersion(): String {
+    if (!runtimeInitialized) return ""
+    return runCatching { YoutubeDL.getInstance().version(context) ?: "" }.getOrDefault("")
+  }
+
+  private fun isYtDlpUpdatedMarkerPresent(): Boolean {
+    val dir = File(context.noBackupFilesDir, "youtubedl-android")
+    return File(dir, "yt-dlp").exists() || File(context.filesDir, "yt-dlp_updated.marker").exists()
+  }
+
+  suspend fun updateYtDlp(channel: UpdateChannel): Result<String> =
+    withContext(Dispatchers.IO) {
+      if (!runtimeInitialized) {
+        val initRes = initializeRuntime(installLatestYtDlp = false, channel = channel)
+        if (initRes.isFailure) {
+          return@withContext Result.failure(
+            initRes.exceptionOrNull() ?: IllegalStateException("ランタイム初期化に失敗しました")
+          )
+        }
+      }
+      updateComponent(ComponentId.YTDLP) { it.copy(isBusy = true, lastError = null) }
+      try {
+        val ytChannel =
+          when (channel) {
+            UpdateChannel.STABLE -> YoutubeDL.UpdateChannel._STABLE
+            UpdateChannel.NIGHTLY -> YoutubeDL.UpdateChannel._NIGHTLY
+            UpdateChannel.MASTER -> YoutubeDL.UpdateChannel._MASTER
+          }
+        val status = YoutubeDL.getInstance().updateYoutubeDL(context, ytChannel)
+        val versionAfter = readInstalledYtDlpVersion().ifBlank { "更新済み" }
+        File(context.filesDir, "yt-dlp_updated.marker").writeText(versionAfter)
+        settingsStore.saveUpdateMetadata(
+          lastCheckMs = System.currentTimeMillis(),
+          currentYtDlp = versionAfter,
+          latestYtDlp = versionAfter,
+        )
+        settingsStore.updateSkippedVersion("")
+        NotificationHelper.cancelUpdateNotification(context)
+
+        updateComponent(ComponentId.YTDLP) {
+          it.copy(
+            installedVersion = versionAfter,
+            latestVersion = versionAfter,
+            source = ComponentSource.DIRECT_UPDATE,
+            updateAvailable = false,
+            isBusy = false,
+            lastError = null,
+          )
+        }
+        val msg =
+          when (status) {
+            YoutubeDL.UpdateStatus.DONE -> "yt-dlp を $versionAfter に更新しました"
+            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp は最新（$versionAfter）です"
+            null -> "yt-dlp を確認しました（$versionAfter）"
+          }
+        appendLog(msg)
+        Result.success(msg)
+      } catch (e: Throwable) {
+        val msg = e.message ?: "yt-dlp の更新に失敗しました"
+        appendLog("yt-dlp update error: $msg")
+        updateComponent(ComponentId.YTDLP) { it.copy(isBusy = false, lastError = msg) }
+        Result.failure(e)
+      }
+    }
+
+  /**
+   * Pure-Python module standalone update example (CA bundle certifi.pem into writable app storage),
+   * proving pure Python dependencies can be refreshed individually on Android 10+.
+   */
+  suspend fun updateCertifiBundle(): Result<String> =
+    withContext(Dispatchers.IO) {
+      try {
+        val req =
+          Request.Builder().url("https://curl.se/ca/cacert.pem").header("User-Agent", "nico-dlp/1.0").build()
+        httpClient.newCall(req).execute().use { resp ->
+          if (!resp.isSuccessful) error("HTTP ${resp.code}")
+          val body = resp.body?.string() ?: error("Empty response")
+          val targetDir = File(context.filesDir, "python_extras").apply { mkdirs() }
+          val pem = File(targetDir, "cacert.pem")
+          pem.writeText(body, Charsets.UTF_8)
+          val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.JAPAN).format(java.util.Date())
+          _certifiVersion.value = "個別更新 ($dateStr)"
+          appendLog("Updated CA bundle (certifi) to $dateStr")
+          Result.success("CA 証明書（certifi）を更新しました（$dateStr）")
+        }
+      } catch (e: Throwable) {
+        Result.failure(e)
+      }
+    }
+
+  data class UpdateCheckSummary(
+    val ytDlpCurrent: String,
+    val ytDlpLatest: String?,
+    val ytDlpHasUpdate: Boolean,
+    val runtimeLatest: String?,
+    val runtimeHasUpdate: Boolean,
+  )
+
+  suspend fun checkForUpdates(
+    channel: UpdateChannel,
+    notifyUser: Boolean = false,
+  ): Result<UpdateCheckSummary> =
+    withContext(Dispatchers.IO) {
+      _isCheckingUpdates.value = true
+      try {
+        val settings = settingsStore.getCurrentSettings()
+        val ytUrl =
+          when (channel) {
+            UpdateChannel.STABLE -> YTDLP_STABLE_API
+            UpdateChannel.NIGHTLY -> YTDLP_NIGHTLY_API
+            UpdateChannel.MASTER -> YTDLP_MASTER_API
+          }
+
+        val (ytLatest, ytHtmlUrl) = fetchLatestRelease(ytUrl)
+        val (runtimeLatest, runtimeHtmlUrl) = fetchLatestRelease(RUNTIME_RELEASES_API)
+
+        val currentYtDlp =
+          readInstalledYtDlpVersion().ifBlank { settingsStore.getCachedVersions().first }
+        val ytHasUpdate =
+          ytLatest != null &&
+            (currentYtDlp.isBlank() || isNewerVersion(ytLatest, currentYtDlp)) &&
+            ytLatest != settings.skippedYtDlpVersion
+
+        val runtimeHasUpdate =
+          runtimeLatest != null && isNewerVersion(runtimeLatest, BUNDLED_YTDL_ANDROID_VERSION)
+
+        updateComponent(ComponentId.YTDLP) {
+          it.copy(
+            installedVersion = currentYtDlp.ifBlank { it.installedVersion },
+            latestVersion = ytLatest,
+            updateAvailable = ytHasUpdate,
+            updateUrl = ytHtmlUrl,
+            lastError = null,
+          )
+        }
+
+        listOf(ComponentId.PYTHON, ComponentId.FFMPEG, ComponentId.ARIA2C).forEach { id ->
+          updateComponent(id) {
+            it.copy(
+              latestVersion = runtimeLatest,
+              updateAvailable = runtimeHasUpdate,
+              updateUrl = runtimeHtmlUrl,
+              lastError = null,
+            )
+          }
+        }
+
+        settingsStore.saveUpdateMetadata(
+          lastCheckMs = System.currentTimeMillis(),
+          currentYtDlp = currentYtDlp.ifBlank { null },
+          latestYtDlp = ytLatest,
+          latestRuntime = runtimeLatest,
+        )
+
+        if (notifyUser && (ytHasUpdate || runtimeHasUpdate)) {
+          val msg = buildString {
+            if (ytHasUpdate) append("yt-dlp $ytLatest が利用可能です。")
+            if (runtimeHasUpdate) {
+              if (isNotEmpty()) append(" ")
+              append("ランタイム $runtimeLatest（Python/FFmpeg/aria2c）も更新があります。")
+            }
+          }
+          NotificationHelper.showUpdateNotification(
+            context = context,
+            title = "nico-dlp コンポーネント更新",
+            message = msg,
+            canDirectUpdateYtDlp = ytHasUpdate,
+          )
+        }
+
+        Result.success(
+          UpdateCheckSummary(
+            ytDlpCurrent = currentYtDlp,
+            ytDlpLatest = ytLatest,
+            ytDlpHasUpdate = ytHasUpdate,
+            runtimeLatest = runtimeLatest,
+            runtimeHasUpdate = runtimeHasUpdate,
+          )
+        )
+      } catch (e: Throwable) {
+        appendLog("Update check failed: ${e.message}")
+        Result.failure(e)
+      } finally {
+        _isCheckingUpdates.value = false
+      }
+    }
+
+  private fun fetchLatestRelease(apiUrl: String): Pair<String?, String?> {
+    val request =
+      Request.Builder()
+        .url(apiUrl)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "nico-dlp/1.0")
+        .build()
+    httpClient.newCall(request).execute().use { response ->
+      if (!response.isSuccessful) return null to null
+      val body = response.body?.string() ?: return null to null
+      val obj = JSONObject(body)
+      val tag = obj.optString("tag_name", "").trim().removePrefix("v").ifBlank { null }
+      val htmlUrl = obj.optString("html_url", "").trim().ifBlank { null }
+      return tag to htmlUrl
+    }
+  }
+
+  private fun updateComponent(id: ComponentId, transform: (ComponentInfo) -> ComponentInfo) {
+    _components.update { map ->
+      val current = map[id] ?: return@update map
+      map + (id to transform(current))
+    }
+  }
+
+  private fun appendLog(line: String) {
+    _setupLog.update { old ->
+      val next = if (old.isEmpty()) line else "$old\n$line"
+      next.lines().takeLast(60).joinToString("\n")
+    }
+  }
+
+  fun isNewerVersion(candidate: String, current: String): Boolean {
+    val cClean = candidate.trim().removePrefix("v")
+    val curClean = current.trim().removePrefix("v")
+    if (cClean.isEmpty() || curClean.isEmpty() || cClean == curClean) return false
+    val cParts = Regex("[0-9]+").findAll(cClean).mapNotNull { it.value.toLongOrNull() }.toList()
+    val curParts = Regex("[0-9]+").findAll(curClean).mapNotNull { it.value.toLongOrNull() }.toList()
+    val max = maxOf(cParts.size, curParts.size)
+    for (i in 0 until max) {
+      val a = cParts.getOrElse(i) { 0L }
+      val b = curParts.getOrElse(i) { 0L }
+      if (a != b) return a > b
+    }
+    return false
+  }
+}
