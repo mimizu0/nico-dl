@@ -178,7 +178,7 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
       if (res.isSuccess) {
         settingsStore.markSetupCompleted(true)
         val cur = settingsStore.getCurrentSettings()
-        UpdateCheckWorker.schedule(app, cur.updateFrequency, cur.wifiOnlyUpdateCheck)
+        UpdateCheckWorker.schedule(app, cur.updateFrequency, cur.wifiOnlyUpdateCheck, updateExisting = true)
         _setupState.value =
           SetupUiState(isRunning = false, progress = 1f, stepMessage = "セットアップが完了しました")
         emitMessage("コンポーネントの準備が完了しました")
@@ -436,7 +436,7 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
   fun setUpdateFrequency(frequency: UpdateFrequency) =
     viewModelScope.launch {
       settingsStore.updateUpdateFrequency(frequency)
-      UpdateCheckWorker.schedule(app, frequency, settings.value.wifiOnlyUpdateCheck)
+      UpdateCheckWorker.schedule(app, frequency, settings.value.wifiOnlyUpdateCheck, updateExisting = true)
     }
 
   fun setCheckOnLaunch(enabled: Boolean) =
@@ -445,7 +445,7 @@ class NicoDlpViewModel(application: Application) : AndroidViewModel(application)
   fun setWifiOnlyCheck(enabled: Boolean) =
     viewModelScope.launch {
       settingsStore.updateWifiOnlyCheck(enabled)
-      UpdateCheckWorker.schedule(app, settings.value.updateFrequency, enabled)
+      UpdateCheckWorker.schedule(app, settings.value.updateFrequency, enabled, updateExisting = true)
     }
 
   fun setUpdateBehavior(behavior: UpdateBehavior) =

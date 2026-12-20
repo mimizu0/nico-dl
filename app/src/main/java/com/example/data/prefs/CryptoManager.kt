@@ -16,23 +16,35 @@ object CryptoManager {
   private const val IV_LENGTH_BYTES = 12
   private const val TAG_LENGTH_BITS = 128
 
-  private fun getOrCreateSecretKey(): SecretKey {
-    val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
-    if (existing != null) return existing.secretKey
+  // KeyStore lookups can be relatively expensive; the SecretKey handle is safe to reuse.
+  @Volatile private var cachedSecretKey: SecretKey? = null
 
-    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-    val spec =
-      KeyGenParameterSpec.Builder(
-          KEY_ALIAS,
-          KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-        .setKeySize(256)
-        .build()
-    generator.init(spec)
-    return generator.generateKey()
+  private fun getOrCreateSecretKey(): SecretKey {
+    cachedSecretKey?.let { return it }
+    synchronized(this) {
+      cachedSecretKey?.let { return it }
+      val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+      val existing = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
+      val key =
+        if (existing != null) {
+          existing.secretKey
+        } else {
+          val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+          val spec =
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+              )
+              .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+              .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+              .setKeySize(256)
+              .build()
+          generator.init(spec)
+          generator.generateKey()
+        }
+      cachedSecretKey = key
+      return key
+    }
   }
 
   fun encrypt(plainText: String): String {

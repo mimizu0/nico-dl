@@ -10,6 +10,7 @@ import com.example.data.prefs.SettingsStore
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -26,14 +27,14 @@ class DownloadEngine(
     val logLine: String,
   )
 
-  private val speedRegex = Regex("at\\s+([0-9.]+[KMG]?i?B/s)")
-  private val etaRegex = Regex("ETA\\s+([0-9:]+)")
-
   suspend fun fetchMetadata(
     rawInput: String,
     allowCustomUrls: Boolean,
+    processId: String? = null,
+    isCancelled: () -> Boolean = { false },
   ): Result<VideoMetadata> =
     withContext(Dispatchers.IO) {
+      if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
       val parsed =
         UrlParser.parse(rawInput, allowOtherSites = allowCustomUrls)
           ?: return@withContext Result.failure(
@@ -52,7 +53,16 @@ class DownloadEngine(
               addOption("--no-warnings")
               if (cookieFile != null) addOption("--cookies", cookieFile.absolutePath)
             }
-          val resp = YoutubeDL.getInstance().execute(req, "meta_${System.nanoTime()}")
+          val procId = processId ?: "meta_${System.nanoTime()}"
+          var cancelSent = false
+          val resp =
+            YoutubeDL.getInstance().execute(req, procId) { _, _, _ ->
+              if (!cancelSent && isCancelled()) {
+                cancelSent = true
+                runCatching { YoutubeDL.getInstance().destroyProcessById(procId) }
+              }
+            }
+          if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
           outputJson = resp.out
           errorOut = resp.err
         }
@@ -99,7 +109,10 @@ class DownloadEngine(
             isGuestMode = !settingsAfter.cookieEnabled,
           )
         )
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Throwable) {
+        if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました", e)
         val msg = e.message?.take(400) ?: errorOut.take(400).ifBlank { "メタデータ取得に失敗しました" }
         Result.failure(IllegalStateException(msg, e))
       }
@@ -114,9 +127,11 @@ class DownloadEngine(
     settings: AppSettings,
     templateArgs: String,
     processId: String,
+    isCancelled: () -> Boolean = { false },
     onProgress: (ProgressUpdate) -> Unit,
   ): Result<File> =
     withContext(Dispatchers.IO) {
+      if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
       workDir.mkdirs()
       val outputTemplate = File(workDir, "short_%(id)s.%(ext)s").absolutePath
       val ffmpegPath = resolvePluginBinary(ComponentId.FFMPEG)
@@ -131,8 +146,10 @@ class DownloadEngine(
           settings = settings,
           templateArgs = templateArgs,
           processId = processId,
+          isCancelled = isCancelled,
           onProgress = onProgress,
         )
+      if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
 
       val file = findDownloadedVideo(workDir, videoId)
       if (firstAttempt.isSuccess && file != null) {
@@ -159,8 +176,10 @@ class DownloadEngine(
             settings = settings,
             templateArgs = templateArgs,
             processId = "${processId}_fb",
+            isCancelled = isCancelled,
             onProgress = onProgress,
           )
+        if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
         val fbFile = findDownloadedVideo(workDir, videoId)
         if (fallbackAttempt.isSuccess && fbFile != null) {
           return@withContext Result.success(fbFile)
@@ -186,6 +205,7 @@ class DownloadEngine(
     settings: AppSettings,
     templateArgs: String,
     processId: String,
+    isCancelled: () -> Boolean,
     onProgress: (ProgressUpdate) -> Unit,
   ): Result<Unit> {
     return try {
@@ -203,10 +223,12 @@ class DownloadEngine(
             addOption("-o", outputTemplate)
             if (aria2cPath != null) {
               addOption("--downloader", aria2cPath)
-              addOption(
-                "--downloader-args",
-                "aria2c:-x ${settings.aria2cConnections} -s ${settings.aria2cSplit} -k 1M",
-              )
+              val connections = settings.aria2cConnections.coerceIn(1, 16)
+              val split = settings.aria2cSplit.coerceIn(1, 16)
+              addOption("--downloader-args", "aria2c:-x $connections -s $split -k 1M")
+            } else {
+              // Parallel fragment fetching speeds up HLS/DASH downloads with the native downloader.
+              addOption("--concurrent-fragments", settings.aria2cSplit.coerceIn(1, 8).toString())
             }
             if (cookieFile != null) {
               addOption("--cookies", cookieFile.absolutePath)
@@ -214,7 +236,15 @@ class DownloadEngine(
             applySafeTemplateArgs(this, templateArgs)
           }
 
+        var cancelSent = false
         YoutubeDL.getInstance().execute(req, processId) { progress, etaInSeconds, line ->
+          if (isCancelled()) {
+            if (!cancelSent) {
+              cancelSent = true
+              runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+            }
+            return@execute
+          }
           val speed = speedRegex.find(line)?.groupValues?.getOrNull(1) ?: ""
           val eta =
             if (etaInSeconds > 0) formatSeconds(etaInSeconds)
@@ -229,7 +259,10 @@ class DownloadEngine(
           )
         }
       }
+      if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
       Result.success(Unit)
+    } catch (e: CancellationException) {
+      Result.failure(e)
     } catch (e: Throwable) {
       Result.failure(e)
     }
@@ -240,9 +273,11 @@ class DownloadEngine(
     workDir: File,
     videoId: String,
     processId: String,
+    isCancelled: () -> Boolean = { false },
     onLog: (String) -> Unit,
   ): Result<File?> =
     withContext(Dispatchers.IO) {
+      if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
       workDir.mkdirs()
       val outputTemplate = File(workDir, "short_%(id)s").absolutePath
       try {
@@ -258,23 +293,36 @@ class DownloadEngine(
                 addOption("--cookies", cookieFile.absolutePath)
               }
             }
+          var cancelSent = false
           YoutubeDL.getInstance().execute(req, processId) { _, _, line ->
+            if (isCancelled()) {
+              if (!cancelSent) {
+                cancelSent = true
+                runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+              }
+              return@execute
+            }
             if (line.isNotBlank()) onLog(line)
           }
         }
+        if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました")
         val jsonFile =
           workDir.listFiles()?.firstOrNull {
             it.name.endsWith(".comments.json", ignoreCase = true) ||
               (it.name.startsWith("short_") && it.name.endsWith(".json", ignoreCase = true))
           } ?: File(workDir, "short_${videoId}.comments.json").takeIf { it.exists() }
         Result.success(jsonFile)
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Throwable) {
+        if (isCancelled()) throw CancellationException("ユーザーによりキャンセルされました", e)
         Result.failure(e)
       }
     }
 
   fun cancelProcess(processId: String) {
     runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+    runCatching { YoutubeDL.getInstance().destroyProcessById("meta_$processId") }
     runCatching { YoutubeDL.getInstance().destroyProcessById("${processId}_fb") }
     runCatching { YoutubeDL.getInstance().destroyProcessById("${processId}_cmt") }
   }
@@ -298,10 +346,21 @@ class DownloadEngine(
     while (i < tokens.size) {
       val token = tokens[i]
       if (token.startsWith("-")) {
-        // Block unsafe external execution flags
-        if (token == "--exec" || token == "--exec-before-download") {
-          i += 2
+        // Block unsafe external execution flags (both "--exec COMMAND" and "--exec=COMMAND")
+        val optName = token.substringBefore('=')
+        if (optName in BLOCKED_TEMPLATE_FLAGS) {
+          i += if (token.contains('=')) 1 else 2
           continue
+        }
+        if (token.startsWith("--") && token.contains('=')) {
+          val eq = token.indexOf('=')
+          val opt = token.substring(0, eq)
+          val value = token.substring(eq + 1)
+          if (opt.length > 2) {
+            if (value.isEmpty()) request.addOption(opt) else request.addOption(opt, value)
+            i += 1
+            continue
+          }
         }
         val next = tokens.getOrNull(i + 1)
         if (next != null && !next.startsWith("-")) {
@@ -319,8 +378,7 @@ class DownloadEngine(
 
   private fun tokenizeArgs(input: String): List<String> {
     val result = mutableListOf<String>()
-    val regex = Regex("\"([^\"]*)\"|'([^']*)'|(\\S+)")
-    for (match in regex.findAll(input)) {
+    for (match in TOKENIZE_ARGS_REGEX.findAll(input)) {
       val value = match.groupValues[1].ifEmpty { match.groupValues[2].ifEmpty { match.groupValues[3] } }
       if (value.isNotEmpty()) result.add(value)
     }
@@ -332,5 +390,12 @@ class DownloadEngine(
     val m = (sec % 3600) / 60
     val s = sec % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+  }
+
+  private companion object {
+    val speedRegex = Regex("at\\s+([0-9.]+[KMG]?i?B/s)")
+    val etaRegex = Regex("ETA\\s+([0-9:]+)")
+    val TOKENIZE_ARGS_REGEX = Regex("\"([^\"]*)\"|'([^']*)'|(\\S+)")
+    val BLOCKED_TEMPLATE_FLAGS = setOf("--exec", "--exec-before-download")
   }
 }

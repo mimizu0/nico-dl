@@ -34,6 +34,3 @@
 
 # Coil
 -dontwarn coil.**
-
-# Keep custom data models used across JSON/reflection
--keep class com.example.data.model.** { *; }

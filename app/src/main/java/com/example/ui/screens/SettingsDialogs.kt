@@ -42,6 +42,8 @@ import com.example.data.db.CommandTemplateEntity
 import com.example.data.model.AvailablePluginOption
 import com.example.data.model.ComponentId
 
+private val APP_REPO_PATTERN = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
 @Composable
 fun CookieInputDialog(
   onDismiss: () -> Unit,
@@ -406,8 +408,7 @@ fun AppRepoEditDialog(
   onSave: (String) -> Unit,
 ) {
   var value by remember { mutableStateOf(initialRepo.ifBlank { defaultRepo }) }
-  val valid =
-    value.isBlank() || Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(value.trim())
+  val valid = value.isBlank() || APP_REPO_PATTERN.matches(value.trim())
 
   AlertDialog(
     onDismissRequest = onDismiss,

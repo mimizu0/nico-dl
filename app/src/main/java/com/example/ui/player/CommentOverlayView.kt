@@ -14,6 +14,7 @@ class CommentOverlayView(context: Context) : View(context) {
   private var currentTimeMs: Double = 0.0
   private var showComments: Boolean = true
   private var videoAspectRatio: Float = 16f / 9f
+  private var hadActiveComments: Boolean = false
 
   init {
     setWillNotDraw(false)
@@ -23,6 +24,7 @@ class CommentOverlayView(context: Context) : View(context) {
   fun setRenderer(newRenderer: NiconiCommentRenderer?) {
     if (renderer !== newRenderer) {
       renderer = newRenderer
+      hadActiveComments = false
       invalidate()
     }
   }
@@ -30,6 +32,7 @@ class CommentOverlayView(context: Context) : View(context) {
   fun setShowComments(visible: Boolean) {
     if (showComments != visible) {
       showComments = visible
+      hadActiveComments = false
       invalidate()
     }
   }
@@ -44,7 +47,13 @@ class CommentOverlayView(context: Context) : View(context) {
 
   fun updateTimeMs(timeMs: Double) {
     currentTimeMs = timeMs
-    if (showComments && renderer != null) {
+    if (!showComments) return
+    val activeRenderer = renderer ?: return
+    val active = activeRenderer.hasActiveComments(timeMs)
+    // Skip invalidation while nothing is on screen; invalidate once when the last
+    // active comment disappears so its pixels are cleared from the overlay.
+    if (active || hadActiveComments) {
+      hadActiveComments = active
       invalidate()
     }
   }

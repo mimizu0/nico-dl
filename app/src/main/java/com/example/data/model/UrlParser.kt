@@ -5,6 +5,10 @@ import java.net.URI
 object UrlParser {
   private val VIDEO_ID_REGEX = Regex("^(sm|so|nm|nl|watch)[0-9]+$", RegexOption.IGNORE_CASE)
   private val URL_ID_REGEX = Regex("(?:watch/|nico\\.ms/)([a-z]{2}[0-9]+)", RegexOption.IGNORE_CASE)
+  private val URL_EXTRACT_REGEX = Regex("https?://\\S+")
+  private val INVALID_FILENAME_CHARS_REGEX = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
+  private val WHITESPACE_REGEX = Regex("\\s+")
+  private val UNSAFE_ID_CHARS_REGEX = Regex("[^a-zA-Z0-9_-]")
   private val ALLOWED_HOSTS =
     setOf(
       "nicovideo.jp",
@@ -33,7 +37,7 @@ object UrlParser {
 
     // Extract URL if shared text contains extra title/commentary
     val candidate =
-      Regex("https?://\\S+").find(trimmed)?.value?.trimEnd(')', ']', '>', '。', '、', ',')
+      URL_EXTRACT_REGEX.find(trimmed)?.value?.trimEnd(')', ']', '>', '。', '、', ',')
         ?: return null
 
     val uri =
@@ -60,7 +64,7 @@ object UrlParser {
       // Accept valid nicovideo HTTPS URLs even if ID is resolved later by yt-dlp
       if (host.contains("nicovideo.jp") && scheme == "https") {
         val fallbackId =
-          uri.path?.trim('/')?.substringAfterLast('/')?.replace(Regex("[^a-zA-Z0-9_-]"), "")
+          uri.path?.trim('/')?.substringAfterLast('/')?.replace(UNSAFE_ID_CHARS_REGEX, "")
             ?.take(24)
             .orEmpty()
             .ifEmpty { "nico_${System.currentTimeMillis() % 100000}" }
@@ -84,8 +88,8 @@ object UrlParser {
   fun sanitizeFilename(base: String, maxLength: Int = 60): String {
     val cleaned =
       base
-        .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
-        .replace(Regex("\\s+"), " ")
+        .replace(INVALID_FILENAME_CHARS_REGEX, "_")
+        .replace(WHITESPACE_REGEX, " ")
         .trim()
         .trim('.')
     if (cleaned.isEmpty()) return "video"

@@ -155,25 +155,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NicoDlpApp(viewModel: NicoDlpViewModel, isInPictureInPictureMode: Boolean) {
+  // Keep the player branch isolated from task/setup/fetch state so background queue
+  // updates do not recompose the video player wrapper while it is open or in PiP.
   val settings by viewModel.settings.collectAsStateWithLifecycle()
-  val setupState by viewModel.setupState.collectAsStateWithLifecycle()
-  val setupLog by viewModel.setupLog.collectAsStateWithLifecycle()
-  val fetchState by viewModel.fetchState.collectAsStateWithLifecycle()
-  val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
-  val allTasks by viewModel.allTasks.collectAsStateWithLifecycle()
-  val completedTasks by viewModel.completedTasks.collectAsStateWithLifecycle()
-  val templates by viewModel.templates.collectAsStateWithLifecycle()
-  val components by viewModel.components.collectAsStateWithLifecycle()
-  val availablePlugins by viewModel.availablePlugins.collectAsStateWithLifecycle()
-  val isCheckingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
-  val certifiVersion by viewModel.certifiVersion.collectAsStateWithLifecycle()
-  val appUpdateInfo by viewModel.appUpdateInfo.collectAsStateWithLifecycle()
   val activePlayer by viewModel.activePlayer.collectAsStateWithLifecycle()
-
-  val snackbarHostState = remember { SnackbarHostState() }
-  LaunchedEffect(Unit) {
-    viewModel.snackbarEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
-  }
 
   if (activePlayer != null) {
     VideoPlayerScreen(
@@ -187,6 +172,35 @@ private fun NicoDlpApp(viewModel: NicoDlpViewModel, isInPictureInPictureMode: Bo
       onClose = viewModel::closePlayer,
     )
     return
+  }
+
+  NicoDlpMainContent(
+    viewModel = viewModel,
+    settings = settings,
+  )
+}
+
+@Composable
+private fun NicoDlpMainContent(
+  viewModel: NicoDlpViewModel,
+  settings: com.example.data.model.AppSettings,
+) {
+  val setupState by viewModel.setupState.collectAsStateWithLifecycle()
+  val setupLog by viewModel.setupLog.collectAsStateWithLifecycle()
+  val fetchState by viewModel.fetchState.collectAsStateWithLifecycle()
+  val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
+  val allTasks by viewModel.allTasks.collectAsStateWithLifecycle()
+  val completedTasks by viewModel.completedTasks.collectAsStateWithLifecycle()
+  val templates by viewModel.templates.collectAsStateWithLifecycle()
+  val components by viewModel.components.collectAsStateWithLifecycle()
+  val availablePlugins by viewModel.availablePlugins.collectAsStateWithLifecycle()
+  val isCheckingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
+  val certifiVersion by viewModel.certifiVersion.collectAsStateWithLifecycle()
+  val appUpdateInfo by viewModel.appUpdateInfo.collectAsStateWithLifecycle()
+
+  val snackbarHostState = remember { SnackbarHostState() }
+  LaunchedEffect(Unit) {
+    viewModel.snackbarEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
   }
 
   if (!settings.setupCompleted) {

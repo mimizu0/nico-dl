@@ -530,23 +530,17 @@ fun SettingsScreen(
                 )
                 if (settings.useAria2c) {
                   Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                    Text(
-                      "同時接続数 (-x): ${settings.aria2cConnections}",
-                      style = MaterialTheme.typography.labelMedium,
-                    )
-                    Slider(
-                      value = settings.aria2cConnections.toFloat(),
-                      onValueChange = { onSetAria2c(true, it.toInt(), settings.aria2cSplit) },
+                    Aria2cSlider(
+                      label = "同時接続数 (-x)",
+                      value = settings.aria2cConnections,
                       valueRange = 1f..16f,
+                      onCommit = { onSetAria2c(true, it, settings.aria2cSplit) },
                     )
-                    Text(
-                      "分割数 (-s): ${settings.aria2cSplit}",
-                      style = MaterialTheme.typography.labelMedium,
-                    )
-                    Slider(
-                      value = settings.aria2cSplit.toFloat(),
-                      onValueChange = { onSetAria2c(true, settings.aria2cConnections, it.toInt()) },
+                    Aria2cSlider(
+                      label = "分割数 (-s)",
+                      value = settings.aria2cSplit,
                       valueRange = 1f..16f,
+                      onCommit = { onSetAria2c(true, settings.aria2cConnections, it) },
                     )
                   }
                 }
@@ -965,7 +959,7 @@ private fun InlineCommentRenderEditor(
   var showEasy by remember(initial) { mutableStateOf(initial.showEasyComments) }
   var ngWords by remember(initial) { mutableStateOf(initial.ngWordsCsv) }
 
-  val current =
+  val sampleConfig =
     CommentRenderConfig(
       opacity = opacity,
       fontScale = fontScale,
@@ -976,8 +970,21 @@ private fun InlineCommentRenderEditor(
       showEasyComments = showEasy,
       ngWordsCsv = ngWords,
     )
-
-  val sampleConfig = current
+  // Build with fresh state reads when a gesture finishes (avoid persisting on every drag tick).
+  val buildConfig = {
+    CommentRenderConfig(
+      opacity = opacity,
+      fontScale = fontScale,
+      strokeOpacity = strokeOpacity,
+      speedScale = speedScale,
+      maxLines = maxLines,
+      showFixedComments = showFixed,
+      showEasyComments = showEasy,
+      ngWordsCsv = ngWords,
+    )
+  }
+  val sampleRenderer =
+    remember(sampleConfig) { NiconiCommentRenderer.createStaticSampleRenderer(sampleConfig) }
 
   Column(
     modifier = Modifier.padding(horizontal = 24.dp),
@@ -1000,11 +1007,11 @@ private fun InlineCommentRenderEditor(
             val native = composeCanvas.nativeCanvas
             native.save()
             native.clipRect(0, 0, w, h)
-            NiconiCommentRenderer.drawStaticSample(
+            sampleRenderer.drawFrame(
               canvas = native,
-              width = w,
-              height = h,
-              config = sampleConfig,
+              videoWidth = w,
+              videoHeight = h,
+              currentMs = 2000L,
               clearBeforeDraw = false,
             )
             native.restore()
@@ -1021,50 +1028,40 @@ private fun InlineCommentRenderEditor(
     Text("不透明度: ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
     Slider(
       value = opacity,
-      onValueChange = {
-        opacity = it
-        onChange(current.copy(opacity = it))
-      },
+      onValueChange = { opacity = it },
+      onValueChangeFinished = { onChange(buildConfig().copy(opacity = opacity)) },
       valueRange = 0.2f..1.0f,
     )
 
     Text("フォント倍率: ${"%.2f".format(fontScale)}x", style = MaterialTheme.typography.labelMedium)
     Slider(
       value = fontScale,
-      onValueChange = {
-        fontScale = it
-        onChange(current.copy(fontScale = it))
-      },
+      onValueChange = { fontScale = it },
+      onValueChangeFinished = { onChange(buildConfig().copy(fontScale = fontScale)) },
       valueRange = 0.6f..1.4f,
     )
 
     Text("縁取りの濃さ: ${(strokeOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
     Slider(
       value = strokeOpacity,
-      onValueChange = {
-        strokeOpacity = it
-        onChange(current.copy(strokeOpacity = it))
-      },
+      onValueChange = { strokeOpacity = it },
+      onValueChangeFinished = { onChange(buildConfig().copy(strokeOpacity = strokeOpacity)) },
       valueRange = 0.0f..1.0f,
     )
 
     Text("スクロール速度: ${"%.2f".format(speedScale)}x", style = MaterialTheme.typography.labelMedium)
     Slider(
       value = speedScale,
-      onValueChange = {
-        speedScale = it
-        onChange(current.copy(speedScale = it))
-      },
+      onValueChange = { speedScale = it },
+      onValueChangeFinished = { onChange(buildConfig().copy(speedScale = speedScale)) },
       valueRange = 0.5f..2.0f,
     )
 
     Text("最大表示行数: ${maxLines}行", style = MaterialTheme.typography.labelMedium)
     Slider(
       value = maxLines.toFloat(),
-      onValueChange = {
-        maxLines = it.toInt()
-        onChange(current.copy(maxLines = it.toInt()))
-      },
+      onValueChange = { maxLines = it.toInt() },
+      onValueChangeFinished = { onChange(buildConfig().copy(maxLines = maxLines)) },
       valueRange = 4f..18f,
     )
 
@@ -1072,7 +1069,7 @@ private fun InlineCommentRenderEditor(
       modifier = Modifier.fillMaxWidth().clickable {
         val next = !showFixed
         showFixed = next
-        onChange(current.copy(showFixedComments = next))
+        onChange(buildConfig().copy(showFixedComments = next))
       }.padding(vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -1080,7 +1077,7 @@ private fun InlineCommentRenderEditor(
       Text("固定コメント（ue / shita）", style = MaterialTheme.typography.bodyLarge)
       Switch(checked = showFixed, onCheckedChange = {
         showFixed = it
-        onChange(current.copy(showFixedComments = it))
+        onChange(buildConfig().copy(showFixedComments = it))
       })
     }
 
@@ -1088,7 +1085,7 @@ private fun InlineCommentRenderEditor(
       modifier = Modifier.fillMaxWidth().clickable {
         val next = !showEasy
         showEasy = next
-        onChange(current.copy(showEasyComments = next))
+        onChange(buildConfig().copy(showEasyComments = next))
       }.padding(vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -1096,7 +1093,7 @@ private fun InlineCommentRenderEditor(
       Text("かんたんコメントを表示", style = MaterialTheme.typography.bodyLarge)
       Switch(checked = showEasy, onCheckedChange = {
         showEasy = it
-        onChange(current.copy(showEasyComments = it))
+        onChange(buildConfig().copy(showEasyComments = it))
       })
     }
 
@@ -1104,7 +1101,7 @@ private fun InlineCommentRenderEditor(
       value = ngWords,
       onValueChange = {
         ngWords = it
-        onChange(current.copy(ngWordsCsv = it))
+        onChange(buildConfig().copy(ngWordsCsv = it))
       },
       label = { Text("NG ワード（カンマ区切り）") },
       minLines = 1,
@@ -1119,4 +1116,29 @@ private fun InlineCommentRenderEditor(
       Text("公式互換デフォルトに戻す")
     }
   }
+}
+
+@Composable
+private fun Aria2cSlider(
+  label: String,
+  value: Int,
+  valueRange: ClosedFloatingPointRange<Float>,
+  onCommit: (Int) -> Unit,
+) {
+  // Local draft keeps dragging smooth; persist to DataStore only when the gesture ends.
+  var draft by remember(value) { mutableFloatStateOf(value.toFloat()) }
+  Text(
+    "$label: ${draft.toInt()}",
+    style = MaterialTheme.typography.labelMedium,
+  )
+  Slider(
+    value = draft,
+    onValueChange = { draft = it },
+    onValueChangeFinished = {
+      val committed = draft.toInt().coerceIn(valueRange.start.toInt(), valueRange.endInclusive.toInt())
+      draft = committed.toFloat()
+      onCommit(committed)
+    },
+    valueRange = valueRange,
+  )
 }

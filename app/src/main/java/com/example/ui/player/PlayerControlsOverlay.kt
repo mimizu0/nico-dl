@@ -74,7 +74,7 @@ fun PlayerControlsOverlay(
   showComments: Boolean,
   supportsPip: Boolean,
   playbackSpeed: Float,
-  currentPositionMs: Long,
+  currentPositionMs: () -> Long,
   durationMs: Long,
   onBack: () -> Unit,
   onTogglePlay: () -> Unit,
@@ -239,10 +239,13 @@ fun PlayerControlsOverlay(
             .align(Alignment.BottomCenter)
             .padding(horizontal = 12.dp, vertical = 4.dp),
       ) {
+        // Read the ticking position inside this child scope so only the seekbar section
+        // recomposes at 4Hz, instead of the whole controls overlay (top bar / transport / sheet).
+        val positionMs = currentPositionMs()
         val safeDuration = durationMs.coerceAtLeast(1L)
-        val liveFraction = (currentPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        val liveFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
         val displayFraction = if (isDragging) dragFraction else liveFraction
-        val displayMs = if (isDragging) (dragFraction * safeDuration).toLong() else currentPositionMs
+        val displayMs = if (isDragging) (dragFraction * safeDuration).toLong() else positionMs
 
         Row(
           modifier = Modifier.fillMaxWidth(),

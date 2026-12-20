@@ -39,7 +39,12 @@ class UpdateCheckWorker(
   companion object {
     private const val UNIQUE_WORK_NAME = "nico_dlp_periodic_update_check"
 
-    fun schedule(context: Context, frequency: UpdateFrequency, wifiOnly: Boolean) {
+    fun schedule(
+      context: Context,
+      frequency: UpdateFrequency,
+      wifiOnly: Boolean,
+      updateExisting: Boolean = false,
+    ) {
       val wm = WorkManager.getInstance(context)
       val intervalHours = frequency.intervalHours
       if (intervalHours == null) {
@@ -60,7 +65,8 @@ class UpdateCheckWorker(
 
       wm.enqueueUniquePeriodicWork(
         UNIQUE_WORK_NAME,
-        ExistingPeriodicWorkPolicy.UPDATE,
+        // KEEP avoids resetting the existing schedule on every app launch; settings changes pass UPDATE.
+        if (updateExisting) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
         request,
       )
     }

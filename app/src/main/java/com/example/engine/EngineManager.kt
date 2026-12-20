@@ -15,6 +15,8 @@ import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,11 +53,14 @@ class EngineManager(
       "https://central.sonatype.com/artifact/io.github.junkfood02.youtubedl-android/library"
     private val MAVEN_RELEASE_REGEX = Regex("<release>([^<]+)</release>")
     private val REPO_REGEX = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    private val VERSION_NUMBER_REGEX = Regex("[0-9]+")
   }
 
   val pluginLoader = ComponentPluginLoader(context)
   private val initMutex = Mutex()
-  private var runtimeInitialized = false
+  @Volatile private var runtimeInitialized = false
+  @Volatile private var runtimeRefreshCompleted = false
+  @Volatile private var cachedInstalledYtDlpVersion: String? = null
 
   private val _isInitialized = MutableStateFlow(false)
   val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
@@ -125,7 +130,10 @@ class EngineManager(
     onStepProgress: (String, Float) -> Unit = { _, _ -> },
   ): Result<Unit> =
     withContext(Dispatchers.IO) {
+      // Hot path: called before every queued download. Skip all discovery/IO once ready.
+      if (runtimeRefreshCompleted && !installLatestYtDlp) return@withContext Result.success(Unit)
       initMutex.withLock {
+        if (runtimeRefreshCompleted && !installLatestYtDlp) return@withLock Result.success(Unit)
         try {
           if (!runtimeInitialized) {
             onStepProgress("Python / yt-dlp ランタイムを展開中…", 0.2f)
@@ -169,6 +177,7 @@ class EngineManager(
           }
 
           refreshComponentMetadataFromCache()
+          runtimeRefreshCompleted = true
           onStepProgress("セットアップ完了", 1.0f)
           Result.success(Unit)
         } catch (e: Throwable) {
@@ -207,18 +216,21 @@ class EngineManager(
         settings.preferredPythonPlugin,
         fallbackLabel = "3.x",
         fallbackUrl = RUNTIME_MAVEN_PAGE_URL,
+        discovered = discovered[ComponentId.PYTHON].orEmpty(),
       )
       applyPluginInfo(
         ComponentId.FFMPEG,
         settings.preferredFfmpegPlugin,
         fallbackLabel = "同梱",
         fallbackUrl = null,
+        discovered = discovered[ComponentId.FFMPEG].orEmpty(),
       )
       applyPluginInfo(
         ComponentId.ARIA2C,
         settings.preferredAria2cPlugin,
         fallbackLabel = "同梱",
         fallbackUrl = null,
+        discovered = discovered[ComponentId.ARIA2C].orEmpty(),
       )
     }
 
@@ -227,8 +239,9 @@ class EngineManager(
     preferredPkg: String,
     fallbackLabel: String,
     fallbackUrl: String?,
+    discovered: List<AvailablePluginOption>,
   ) {
-    val selected = pluginLoader.resolveSelectedPlugin(id, preferredPkg)
+    val selected = pluginLoader.resolveSelectedPlugin(id, preferredPkg, discovered)
     updateComponent(id) { current ->
       if (selected != null && preferredPkg != "__bundled__") {
         current.copy(
@@ -325,7 +338,10 @@ class EngineManager(
 
   fun readInstalledYtDlpVersion(): String {
     if (!runtimeInitialized) return ""
-    return runCatching { YoutubeDL.getInstance().version(context) ?: "" }.getOrDefault("")
+    cachedInstalledYtDlpVersion?.let { return it }
+    val version = runCatching { YoutubeDL.getInstance().version(context) ?: "" }.getOrDefault("")
+    if (version.isNotBlank()) cachedInstalledYtDlpVersion = version
+    return version
   }
 
   private fun isYtDlpUpdatedMarkerPresent(): Boolean {
@@ -352,6 +368,7 @@ class EngineManager(
             UpdateChannel.MASTER -> YoutubeDL.UpdateChannel._MASTER
           }
         val status = YoutubeDL.getInstance().updateYoutubeDL(context, ytChannel)
+        cachedInstalledYtDlpVersion = null
         val versionAfter = readInstalledYtDlpVersion().ifBlank { "更新済み" }
         File(context.filesDir, "yt-dlp_updated.marker").writeText(versionAfter)
         settingsStore.saveUpdateMetadata(
@@ -438,77 +455,88 @@ class EngineManager(
             UpdateChannel.MASTER -> YTDLP_MASTER_API
           }
 
-        val (ytLatest, ytHtmlUrl) = fetchLatestRelease(ytUrl)
-        val (runtimeLatest, runtimeHtmlUrl) = fetchLatestMavenRelease(
-          RUNTIME_MAVEN_METADATA_URL,
-          RUNTIME_MAVEN_PAGE_URL,
-        )
-
-        val currentYtDlp =
-          readInstalledYtDlpVersion().ifBlank { settingsStore.getCachedVersions().first }
-        val ytHasUpdate =
-          ytLatest != null &&
-            (currentYtDlp.isBlank() || isNewerVersion(ytLatest, currentYtDlp)) &&
-            ytLatest != settings.skippedYtDlpVersion
-
-        val runtimeHasUpdate =
-          runtimeLatest != null && isNewerVersion(runtimeLatest, BUNDLED_YTDL_ANDROID_VERSION)
-
-        updateComponent(ComponentId.YTDLP) {
-          it.copy(
-            installedVersion = currentYtDlp.ifBlank { it.installedVersion },
-            latestVersion = ytLatest,
-            updateAvailable = ytHasUpdate,
-            updateUrl = ytHtmlUrl,
-            lastError = null,
-          )
-        }
-
-        updateComponent(ComponentId.PYTHON) {
-          it.copy(
-            latestVersion = runtimeLatest,
-            updateAvailable = runtimeHasUpdate,
-            updateUrl = runtimeHtmlUrl,
-            lastError = null,
-          )
-        }
-
-        val appResult = checkAppUpdateInternal(settings, notifyUser)
-
-        settingsStore.saveUpdateMetadata(
-          lastCheckMs = System.currentTimeMillis(),
-          currentYtDlp = currentYtDlp.ifBlank { null },
-          latestYtDlp = ytLatest,
-          latestRuntime = runtimeLatest,
-        )
-
-        if (notifyUser && (ytHasUpdate || runtimeHasUpdate)) {
-          val msg = buildString {
-            if (ytHasUpdate) append("yt-dlp $ytLatest が利用可能です。")
-            if (runtimeHasUpdate) {
-              if (isNotEmpty()) append(" ")
-              append("Python ランタイム $runtimeLatest も更新があります。")
+        coroutineScope {
+          // Fetch all three update sources concurrently; an individual failure is isolated.
+          val ytDeferred =
+            async { runCatching { fetchLatestRelease(ytUrl) }.getOrElse { null to null } }
+          val runtimeDeferred =
+            async {
+              runCatching {
+                  fetchLatestMavenRelease(RUNTIME_MAVEN_METADATA_URL, RUNTIME_MAVEN_PAGE_URL)
+                }
+                .getOrElse { null to RUNTIME_MAVEN_PAGE_URL }
             }
+          val appDeferred = async { checkAppUpdateInternal(settings, notifyUser) }
+
+          val (ytLatest, ytHtmlUrl) = ytDeferred.await()
+          val (runtimeLatest, runtimeHtmlUrl) = runtimeDeferred.await()
+
+          val currentYtDlp =
+            readInstalledYtDlpVersion().ifBlank { settingsStore.getCachedVersions().first }
+          val ytHasUpdate =
+            ytLatest != null &&
+              (currentYtDlp.isBlank() || isNewerVersion(ytLatest, currentYtDlp)) &&
+              ytLatest != settings.skippedYtDlpVersion
+
+          val runtimeHasUpdate =
+            runtimeLatest != null && isNewerVersion(runtimeLatest, BUNDLED_YTDL_ANDROID_VERSION)
+
+          updateComponent(ComponentId.YTDLP) {
+            it.copy(
+              installedVersion = currentYtDlp.ifBlank { it.installedVersion },
+              latestVersion = ytLatest,
+              updateAvailable = ytHasUpdate,
+              updateUrl = ytHtmlUrl,
+              lastError = null,
+            )
           }
-          NotificationHelper.showUpdateNotification(
-            context = context,
-            title = "nico-dl コンポーネント更新",
-            message = msg,
-            canDirectUpdateYtDlp = ytHasUpdate,
+
+          updateComponent(ComponentId.PYTHON) {
+            it.copy(
+              latestVersion = runtimeLatest,
+              updateAvailable = runtimeHasUpdate,
+              updateUrl = runtimeHtmlUrl,
+              lastError = null,
+            )
+          }
+
+          val appResult = appDeferred.await()
+
+          settingsStore.saveUpdateMetadata(
+            lastCheckMs = System.currentTimeMillis(),
+            currentYtDlp = currentYtDlp.ifBlank { null },
+            latestYtDlp = ytLatest,
+            latestRuntime = runtimeLatest,
+          )
+
+          if (notifyUser && (ytHasUpdate || runtimeHasUpdate)) {
+            val msg = buildString {
+              if (ytHasUpdate) append("yt-dlp $ytLatest が利用可能です。")
+              if (runtimeHasUpdate) {
+                if (isNotEmpty()) append(" ")
+                append("Python ランタイム $runtimeLatest も更新があります。")
+              }
+            }
+            NotificationHelper.showUpdateNotification(
+              context = context,
+              title = "nico-dl コンポーネント更新",
+              message = msg,
+              canDirectUpdateYtDlp = ytHasUpdate,
+            )
+          }
+
+          Result.success(
+            UpdateCheckSummary(
+              ytDlpCurrent = currentYtDlp,
+              ytDlpLatest = ytLatest,
+              ytDlpHasUpdate = ytHasUpdate,
+              runtimeLatest = runtimeLatest,
+              runtimeHasUpdate = runtimeHasUpdate,
+              appLatest = appResult.latestVersion,
+              appHasUpdate = appResult.updateAvailable,
+            )
           )
         }
-
-        Result.success(
-          UpdateCheckSummary(
-            ytDlpCurrent = currentYtDlp,
-            ytDlpLatest = ytLatest,
-            ytDlpHasUpdate = ytHasUpdate,
-            runtimeLatest = runtimeLatest,
-            runtimeHasUpdate = runtimeHasUpdate,
-            appLatest = appResult.latestVersion,
-            appHasUpdate = appResult.updateAvailable,
-          )
-        )
       } catch (e: Throwable) {
         appendLog("Update check failed: ${e.message}")
         Result.failure(e)
@@ -696,8 +724,8 @@ class EngineManager(
     val cClean = candidate.trim().removePrefix("v")
     val curClean = current.trim().removePrefix("v")
     if (cClean.isEmpty() || curClean.isEmpty() || cClean == curClean) return false
-    val cParts = Regex("[0-9]+").findAll(cClean).mapNotNull { it.value.toLongOrNull() }.toList()
-    val curParts = Regex("[0-9]+").findAll(curClean).mapNotNull { it.value.toLongOrNull() }.toList()
+    val cParts = VERSION_NUMBER_REGEX.findAll(cClean).mapNotNull { it.value.toLongOrNull() }.toList()
+    val curParts = VERSION_NUMBER_REGEX.findAll(curClean).mapNotNull { it.value.toLongOrNull() }.toList()
     val max = maxOf(cParts.size, curParts.size)
     for (i in 0 until max) {
       val a = cParts.getOrElse(i) { 0L }

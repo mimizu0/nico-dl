@@ -34,23 +34,25 @@ class NiconiCommentRenderer(
   }
 
   private data class LayoutComment(
-    val id: String,
     val lines: List<String>,
     val startMs: Long,
     val endMs: Long,
     val position: Position,
-    val sizeType: FontSizeType,
     val color: Int,
-    val isInvisible: Boolean,
+    val strokeColor: Int,
     val lineIndex: Int,
     val textWidthStage: Float,
     val fontSizeStage: Float,
     val lineHeightStage: Float,
-    val opacityMultiplier: Float,
+    val blockHeightStage: Float,
+    val fillAlpha: Int,
+    val strokeAlpha: Int,
+    val invDuration: Double,
   )
 
   private val layoutComments: List<LayoutComment>
   private val maxDurationMs: Long
+  private val strokeWidthStage: Float
   private val fillPaint =
     Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.FILL
@@ -67,10 +69,36 @@ class NiconiCommentRenderer(
   init {
     layoutComments = buildLayout(rawComments, config)
     maxDurationMs = layoutComments.maxOfOrNull { it.endMs - it.startMs } ?: 0L
+    strokeWidthStage =
+      config.strokeWidth.coerceAtLeast(0f) * config.fontScale.coerceIn(0.7f, 1.4f)
   }
 
   val renderedCommentCount: Int
     get() = layoutComments.size
+
+  /**
+   * Returns true when at least one comment is visible at [currentMs]. Used by overlays to skip
+   * redundant invalidations (and the associated full-frame redraw) while nothing is on screen.
+   */
+  fun hasActiveComments(currentMs: Double): Boolean {
+    if (layoutComments.isEmpty()) return false
+    val earliestStart = (currentMs - maxDurationMs).toLong()
+    var low = 0
+    var high = layoutComments.size
+    while (low < high) {
+      val mid = (low + high) ushr 1
+      if (layoutComments[mid].startMs < earliestStart) low = mid + 1 else high = mid
+    }
+    for (index in low until layoutComments.size) {
+      val item = layoutComments[index]
+      if (item.startMs.toDouble() > currentMs) break
+      if (currentMs > item.endMs.toDouble()) continue
+      if (item.fillAlpha > 0 || item.strokeAlpha > 0) return true
+    }
+    return false
+  }
+
+  fun hasActiveComments(currentMs: Long): Boolean = hasActiveComments(currentMs.toDouble())
 
   fun drawFrame(
     canvas: Canvas,
@@ -102,8 +130,8 @@ class NiconiCommentRenderer(
 
     val scale = videoHeight.toFloat() / config.stageHeight.toFloat()
     val stageDrawWidth = videoWidth.toFloat() / scale
-    val baseAlpha = config.opacity.coerceIn(0.1f, 1.0f)
-    val scaledStrokeWidth = config.strokeWidth * scale * config.fontScale.coerceIn(0.7f, 1.4f)
+    val scaledStrokeWidth = strokeWidthStage * scale
+    val strokeVisibleOnFrame = scaledStrokeWidth > 0.2f
 
     // Binary search first possible active comment (layoutComments is sorted by startMs)
     val earliestStart = (currentMs - maxDurationMs).toLong()
@@ -127,18 +155,13 @@ class NiconiCommentRenderer(
     for (index in low until layoutComments.size) {
       val item = layoutComments[index]
       if (item.startMs.toDouble() > currentMs) break
-      if (currentMs > item.endMs.toDouble() || item.isInvisible) continue
+      if (currentMs > item.endMs.toDouble()) continue
 
-      val duration = max(1L, item.endMs - item.startMs).toDouble()
-      val progress = ((currentMs - item.startMs.toDouble()) / duration).toFloat().coerceIn(0f, 1f)
+      val progress = ((currentMs - item.startMs) * item.invDuration).toFloat().coerceIn(0f, 1f)
 
       val scaledFontSize = item.fontSizeStage * scale
       val scaledLineHeight = item.lineHeightStage * scale
-      val blockHeight = scaledLineHeight * item.lines.size
-
-      val alphaFactor = (baseAlpha * item.opacityMultiplier).coerceIn(0f, 1f)
-      val fillAlpha = (alphaFactor * 255f).toInt().coerceIn(0, 255)
-      val strokeAlpha = (alphaFactor * config.strokeOpacity * 255f).toInt().coerceIn(0, 255)
+      val blockHeight = item.blockHeightStage * scale
 
       if (scaledFontSize != lastFontSize) {
         lastFontSize = scaledFontSize
@@ -148,7 +171,7 @@ class NiconiCommentRenderer(
         lastBaselineOffset = (scaledLineHeight - (fm.descent - fm.ascent)) * 0.5f - fm.ascent
       }
       fillPaint.color = item.color
-      fillPaint.alpha = fillAlpha
+      fillPaint.alpha = item.fillAlpha
 
       val desiredAlign: Paint.Align
       val xStart: Float
@@ -181,10 +204,10 @@ class NiconiCommentRenderer(
         strokePaint.textAlign = desiredAlign
       }
 
-      val drawStroke = strokeAlpha > 0 && scaledStrokeWidth > 0.2f
+      val drawStroke = item.strokeAlpha > 0 && strokeVisibleOnFrame
       if (drawStroke) {
-        strokePaint.color = if (isDarkColor(item.color)) Color.WHITE else Color.BLACK
-        strokePaint.alpha = strokeAlpha
+        strokePaint.color = item.strokeColor
+        strokePaint.alpha = item.strokeAlpha
       }
 
       for (lineIdx in item.lines.indices) {
@@ -313,22 +336,24 @@ class NiconiCommentRenderer(
       }
 
       val opacityMult = if (cmds.contains("_live")) 0.5f else 1.0f
+      val alphaFactor = (cfg.opacity.coerceIn(0.1f, 1.0f) * opacityMult).coerceIn(0f, 1f)
 
       result.add(
         LayoutComment(
-          id = c.id,
           lines = lines,
           startMs = startMs,
           endMs = endMs,
           position = position,
-          sizeType = sizeType,
           color = color,
-          isInvisible = false,
+          strokeColor = if (isDarkColor(color)) Color.WHITE else Color.BLACK,
           lineIndex = chosenRow,
           textWidthStage = textWidthStage,
           fontSizeStage = fontSizeStage,
           lineHeightStage = lineHeightStage,
-          opacityMultiplier = opacityMult,
+          blockHeightStage = lineHeightStage * lines.size,
+          fillAlpha = (alphaFactor * 255f).toInt().coerceIn(0, 255),
+          strokeAlpha = (alphaFactor * cfg.strokeOpacity * 255f).toInt().coerceIn(0, 255),
+          invDuration = 1.0 / durationMs.toDouble(),
         )
       )
     }
@@ -384,6 +409,19 @@ class NiconiCommentRenderer(
       return (r + g + b) < 40.0
     }
 
+    private val STATIC_SAMPLE_COMMENTS =
+      listOf(
+        CommentItem("1", 1, 0L, "うぽつ！公式互換レンダリング", listOf("ue", "yellow", "big")),
+        CommentItem("2", 2, 0L, "8888888888888888", listOf("white")),
+        CommentItem("3", 3, 1200L, "ここすき", listOf("cyan", "big")),
+        CommentItem("4", 4, 800L, "コメント描画の見た目を確認できます", listOf("white")),
+        CommentItem("5", 5, 400L, "固定コメント（下）", listOf("shita", "green", "small")),
+        CommentItem("6", 6, 1500L, "縁取りとサイズ倍率も反映されます", listOf("pink")),
+      )
+
+    fun createStaticSampleRenderer(config: CommentRenderConfig): NiconiCommentRenderer =
+      NiconiCommentRenderer(STATIC_SAMPLE_COMMENTS, config)
+
     /**
      * Static style preview helper for Settings (NOT a video player).
      */
@@ -394,17 +432,8 @@ class NiconiCommentRenderer(
       config: CommentRenderConfig,
       clearBeforeDraw: Boolean = true,
     ) {
-      val sample =
-        listOf(
-          CommentItem("1", 1, 0L, "うぽつ！公式互換レンダリング", listOf("ue", "yellow", "big")),
-          CommentItem("2", 2, 0L, "8888888888888888", listOf("white")),
-          CommentItem("3", 3, 1200L, "ここすき", listOf("cyan", "big")),
-          CommentItem("4", 4, 800L, "コメント描画の見た目を確認できます", listOf("white")),
-          CommentItem("5", 5, 400L, "固定コメント（下）", listOf("shita", "green", "small")),
-          CommentItem("6", 6, 1500L, "縁取りとサイズ倍率も反映されます", listOf("pink")),
-        )
-      val renderer = NiconiCommentRenderer(sample, config)
-      renderer.drawFrame(canvas, width, height, currentMs = 2000L, clearBeforeDraw = clearBeforeDraw)
+      createStaticSampleRenderer(config)
+        .drawFrame(canvas, width, height, currentMs = 2000L, clearBeforeDraw = clearBeforeDraw)
     }
   }
 }

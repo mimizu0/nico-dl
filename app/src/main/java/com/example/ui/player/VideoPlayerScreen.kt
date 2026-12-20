@@ -175,6 +175,8 @@ fun VideoPlayerScreen(
 
   // Keep reference to the transparent 60fps CommentOverlayView for direct invalidate() without recomposing tree
   val commentOverlayRef = remember { arrayOfNulls<CommentOverlayView>(1) }
+  // Read the latest controls visibility inside the long-running clock loop without restarting it
+  val latestControlsVisible by rememberUpdatedState(controlsVisible)
 
   // Anchor clock for sub-millisecond 60fps+ comment interpolation independent of video FPS
   val clockAnchorPosMs = remember { longArrayOf(0L) }
@@ -332,42 +334,72 @@ fun VideoPlayerScreen(
     }
   }
 
-  // Display-synced 60fps+ (60/90/120Hz) comment rendering loop independent of video FPS
-  LaunchedEffect(isPlaying, isBuffering, effectiveSpeed, exoPlayer) {
+  // Display-synced 60fps+ (60/90/120Hz) comment rendering loop independent of video FPS.
+  // When no comment overlay is visible, fall back to a low-frequency poll to avoid waking up
+  // every display frame for nothing.
+  val isCommentOverlayActive = showComments && renderer != null
+  LaunchedEffect(isPlaying, isBuffering, effectiveSpeed, exoPlayer, isCommentOverlayActive) {
     if (isPlaying && !isBuffering) {
-      clockAnchorPosMs[0] = exoPlayer.currentPosition
-      clockAnchorNanos[0] = System.nanoTime()
-      var lastUiSecUpdateMs = -1000L
+      if (isCommentOverlayActive) {
+        clockAnchorPosMs[0] = exoPlayer.currentPosition
+        clockAnchorNanos[0] = System.nanoTime()
+        var lastUiSecUpdateMs = -1000L
 
-      while (true) {
-        withFrameNanos { frameNanos ->
-          val elapsedMs = ((frameNanos - clockAnchorNanos[0]) / 1_000_000.0) * effectiveSpeed
-          var interpolatedMs = clockAnchorPosMs[0].toDouble() + elapsedMs
+        while (true) {
+          withFrameNanos { frameNanos ->
+            val elapsedMs = ((frameNanos - clockAnchorNanos[0]) / 1_000_000.0) * effectiveSpeed
+            var interpolatedMs = clockAnchorPosMs[0].toDouble() + elapsedMs
 
-          val actualPos = exoPlayer.currentPosition
-          if (abs(interpolatedMs - actualPos.toDouble()) > 65.0) {
-            clockAnchorPosMs[0] = actualPos
-            clockAnchorNanos[0] = frameNanos
-            interpolatedMs = actualPos.toDouble()
-          }
+            val actualPos = exoPlayer.currentPosition
+            if (abs(interpolatedMs - actualPos.toDouble()) > 65.0) {
+              clockAnchorPosMs[0] = actualPos
+              clockAnchorNanos[0] = frameNanos
+              interpolatedMs = actualPos.toDouble()
+            }
 
-          commentOverlayRef[0]?.updateTimeMs(interpolatedMs)
+            commentOverlayRef[0]?.updateTimeMs(interpolatedMs)
 
-          // Update Compose timestamp / seekbar at ~4Hz (keeps 60fps comment path free of Compose churn)
-          val posLong = interpolatedMs.toLong()
-          if (abs(posLong - lastUiSecUpdateMs) >= 250L) {
-            lastUiSecUpdateMs = posLong
-            currentPositionMs = posLong
+            // Update Compose timestamp / seekbar at ~4Hz only while controls are visible.
+            // Hidden controls do not read currentPositionMs, so avoid 4Hz recomposition churn entirely.
+            val posLong = interpolatedMs.toLong()
+            if (latestControlsVisible && abs(posLong - lastUiSecUpdateMs) >= 250L) {
+              lastUiSecUpdateMs = posLong
+              currentPositionMs = posLong
+            }
             if (exoPlayer.duration > 0L && durationMs != exoPlayer.duration) {
               durationMs = exoPlayer.duration
             }
+          }
+        }
+      } else {
+        // No overlay: update the seekbar position lazily at 4Hz, only while controls are visible.
+        while (true) {
+          delay(250L)
+          if (latestControlsVisible) {
+            currentPositionMs = exoPlayer.currentPosition
+          }
+          if (exoPlayer.duration > 0L && durationMs != exoPlayer.duration) {
+            durationMs = exoPlayer.duration
           }
         }
       }
     } else {
       val pos = exoPlayer.currentPosition
       currentPositionMs = pos
+      if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
       commentOverlayRef[0]?.updateTimeMs(pos.toDouble())
+      if (isCommentOverlayActive) {
+        clockAnchorPosMs[0] = pos
+        clockAnchorNanos[0] = System.nanoTime()
+      }
+    }
+  }
+
+  // Refresh the seekbar timestamp as soon as controls appear (avoids waiting for the next tick).
+  LaunchedEffect(controlsVisible, exoPlayer) {
+    if (controlsVisible) {
+      currentPositionMs = exoPlayer.currentPosition
+      if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
     }
   }
 
@@ -517,7 +549,8 @@ fun VideoPlayerScreen(
           showComments = showComments,
           supportsPip = supportsPip,
           playbackSpeed = baseSpeed,
-          currentPositionMs = currentPositionMs,
+          // Deferred read: seekbar ticks recompose only the seekbar section, not the whole screen.
+          currentPositionMs = { currentPositionMs },
           durationMs = durationMs,
           onBack = {
             if (isFullscreen) isFullscreen = false else onClose()
@@ -804,7 +837,10 @@ fun VideoPlayerScreen(
             else -> {
               itemsIndexed(
                 items = comments,
-                key = { idx, item -> "${item.id}_${item.vposMs}_$idx" },
+                // Lightweight allocation-free stable key (idx keeps keys unique)
+                key = { idx, item ->
+                  (idx.toLong() shl 32) or (item.id.hashCode().toLong() and 0xFFFFFFFFL)
+                },
               ) { _, item ->
                 CommentListRow(
                   item = item,

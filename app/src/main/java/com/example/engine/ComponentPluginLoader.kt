@@ -83,8 +83,9 @@ class ComponentPluginLoader(private val context: Context) {
   fun resolveSelectedPlugin(
     componentId: ComponentId,
     preferredPackage: String,
+    discovered: List<AvailablePluginOption> = discoverPlugins(componentId),
   ): AvailablePluginOption? {
-    val all = discoverPlugins(componentId)
+    val all = discovered
     if (all.isEmpty()) return null
     if (preferredPackage.isNotBlank()) {
       all.firstOrNull { it.packageName == preferredPackage }?.let { return it }

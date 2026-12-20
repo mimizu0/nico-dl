@@ -17,6 +17,7 @@ import kotlin.math.roundToInt
 
 object MediaStoreExporter {
   const val SUBFOLDER_NAME = "nico-dl"
+  private const val COPY_BUFFER_BYTES = 256 * 1024
 
   data class VideoFileMetadata(
     val width: Int,
@@ -184,7 +185,7 @@ object MediaStoreExporter {
             ?: return Result.failure(IllegalStateException("MediaStore への登録に失敗しました"))
         try {
           resolver.openOutputStream(uri)?.use { out ->
-            FileInputStream(sourceFile).use { input -> input.copyTo(out, bufferSize = 64 * 1024) }
+            FileInputStream(sourceFile).use { input -> input.copyTo(out, bufferSize = COPY_BUFFER_BYTES) }
           } ?: error("出力ストリームを開けませんでした")
 
           val doneValues = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
@@ -211,7 +212,7 @@ object MediaStoreExporter {
           ).apply { mkdirs() }
         val target = File(downloadsDir, displayName)
         FileInputStream(sourceFile).use { input ->
-          FileOutputStream(target).use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
+          FileOutputStream(target).use { output -> input.copyTo(output, bufferSize = COPY_BUFFER_BYTES) }
         }
         Result.success(
           ExportResult(

@@ -26,16 +26,24 @@ import com.example.comments.NiconiCommentRenderer
 import com.example.data.model.CommentItem
 import com.example.data.model.CommentRenderConfig
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 class VideoCompositor(private val context: Context) {
   @Volatile private var activeTransformer: Transformer? = null
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val cancelEpoch = AtomicLong(0L)
+
+  // Accessed only on the main thread.
+  private var activeContinuation: CancellableContinuation<File>? = null
+  private var activeOutputVideo: File? = null
+  private var activePollRunnable: Runnable? = null
 
   @OptIn(UnstableApi::class)
   suspend fun burnComments(
@@ -46,6 +54,7 @@ class VideoCompositor(private val context: Context) {
     onMetadataDetected: (MediaStoreExporter.VideoFileMetadata) -> Unit = {},
     onProgress: (Int) -> Unit,
   ): Result<File> {
+    val startEpoch = cancelEpoch.get()
     if (outputVideo.exists()) outputVideo.delete()
     val metadata = MediaStoreExporter.readVideoMetadata(inputVideo)
     onMetadataDetected(metadata)
@@ -113,12 +122,25 @@ class VideoCompositor(private val context: Context) {
       suspendCancellableCoroutine<File> { cont ->
         val progressHolder = ProgressHolder()
         var pollRunnable: Runnable? = null
+        var localTransformer: Transformer? = null
+
+        // Cleanup for this invocation only; a stale listener from an earlier/cancelled run must
+        // never clear state that belongs to a newer run.
+        fun clearActive(owner: Transformer?) {
+          if (activeContinuation !== cont) return
+          val ownerTransformer = owner ?: localTransformer
+          if (ownerTransformer != null && activeTransformer !== ownerTransformer) return
+          activeTransformer = null
+          activeContinuation = null
+          if (activeOutputVideo === outputVideo) activeOutputVideo = null
+          pollRunnable?.let { mainHandler.removeCallbacks(it) }
+          if (activePollRunnable === pollRunnable) activePollRunnable = null
+        }
 
         val listener =
           object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-              pollRunnable?.let { mainHandler.removeCallbacks(it) }
-              activeTransformer = null
+              clearActive(localTransformer)
               if (cont.isActive) cont.resume(outputVideo)
             }
 
@@ -127,8 +149,7 @@ class VideoCompositor(private val context: Context) {
               exportResult: ExportResult,
               exportException: ExportException,
             ) {
-              pollRunnable?.let { mainHandler.removeCallbacks(it) }
-              activeTransformer = null
+              clearActive(localTransformer)
               runCatching { if (outputVideo.exists()) outputVideo.delete() }
               if (cont.isActive) cont.resumeWithException(exportException)
             }
@@ -136,6 +157,11 @@ class VideoCompositor(private val context: Context) {
 
         mainHandler.post {
           if (!cont.isActive) return@post
+          if (cancelEpoch.get() != startEpoch) {
+            runCatching { if (outputVideo.exists()) outputVideo.delete() }
+            cont.resumeWithException(CancellationException("ユーザーによりキャンセルされました"))
+            return@post
+          }
           try {
             val transformer =
               Transformer.Builder(context)
@@ -144,14 +170,19 @@ class VideoCompositor(private val context: Context) {
                 .setEncoderFactory(fpsPreservingFactory)
                 .addListener(listener)
                 .build()
+            localTransformer = transformer
             activeTransformer = transformer
+            activeContinuation = cont
+            activeOutputVideo = outputVideo
             transformer.start(editedItem, outputVideo.absolutePath)
+            // The listener may complete/fail synchronously during start(); don't arm polling then.
+            if (activeTransformer !== transformer) return@post
 
             val runnable =
               object : Runnable {
                 override fun run() {
-                  val t = activeTransformer ?: return
-                  val state = t.getProgress(progressHolder)
+                  if (activeTransformer !== transformer) return
+                  val state = transformer.getProgress(progressHolder)
                   if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
                     onProgress(progressHolder.progress.coerceIn(0, 100))
                   }
@@ -161,43 +192,66 @@ class VideoCompositor(private val context: Context) {
                 }
               }
             pollRunnable = runnable
+            activePollRunnable = runnable
             mainHandler.postDelayed(runnable, 300L)
           } catch (e: Throwable) {
-            activeTransformer = null
+            clearActive(null)
             runCatching { if (outputVideo.exists()) outputVideo.delete() }
             if (cont.isActive) cont.resumeWithException(e)
           }
         }
 
         cont.invokeOnCancellation {
-          cancelActive(cont, outputVideo)
-          pollRunnable?.let { mainHandler.removeCallbacks(it) }
+          mainHandler.post {
+            val transformer = localTransformer
+            if (transformer != null && activeTransformer === transformer) {
+              activeTransformer = null
+              runCatching { transformer.cancel() }
+            }
+            if (activeContinuation === cont) {
+              activeContinuation = null
+              if (activeOutputVideo === outputVideo) activeOutputVideo = null
+              runCatching { if (outputVideo.exists()) outputVideo.delete() }
+            }
+            if (activePollRunnable === pollRunnable) {
+              pollRunnable?.let { mainHandler.removeCallbacks(it) }
+              activePollRunnable = null
+            }
+          }
         }
       }
       Result.success(outputVideo)
+    } catch (e: CancellationException) {
+      runCatching { if (outputVideo.exists()) outputVideo.delete() }
+      throw e
     } catch (e: Throwable) {
       runCatching { if (outputVideo.exists()) outputVideo.delete() }
       Result.failure(e)
     }
   }
 
+  /**
+   * Cancels any in-flight export and completes the pending [burnComments] continuation with a
+   * [CancellationException], so callers never hang on a stopped Transformer.
+   */
   @OptIn(UnstableApi::class)
   fun cancel() {
+    cancelEpoch.incrementAndGet()
     mainHandler.post {
-      runCatching { activeTransformer?.cancel() }
+      val transformer = activeTransformer
+      val output = activeOutputVideo
+      val cont = activeContinuation
       activeTransformer = null
-    }
-  }
-
-  @OptIn(UnstableApi::class)
-  private fun cancelActive(
-    @Suppress("UNUSED_PARAMETER") cont: CancellableContinuation<File>,
-    outputVideo: File,
-  ) {
-    mainHandler.post {
-      runCatching { activeTransformer?.cancel() }
-      activeTransformer = null
-      runCatching { if (outputVideo.exists()) outputVideo.delete() }
+      activeContinuation = null
+      activeOutputVideo = null
+      activePollRunnable?.let { mainHandler.removeCallbacks(it) }
+      activePollRunnable = null
+      // Resume first so a synchronous listener callback from cancel() cannot win the race.
+      if (cont != null && cont.isActive) {
+        cont.resumeWithException(CancellationException("ユーザーによりキャンセルされました"))
+      }
+      runCatching { transformer?.cancel() }
+      if (output != null) runCatching { if (output.exists()) output.delete() }
     }
   }
 }

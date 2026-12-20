@@ -51,7 +51,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,24 +131,22 @@ fun HistoryScreen(
       }
     }
 
-  val filtered by
+  val filtered =
     remember(completedTasks, searchQuery, selectedFilter) {
-      derivedStateOf {
-        val q = searchQuery.trim().lowercase()
-        completedTasks.filter { task ->
-          val modeMatch =
-            when (selectedFilter) {
-              HistoryFilter.ALL -> true
-              HistoryFilter.WITH_COMMENTS -> task.outputMode == OutputMode.WITH_COMMENTS
-              HistoryFilter.WITHOUT_COMMENTS -> task.outputMode == OutputMode.WITHOUT_COMMENTS
-            }
-          val queryMatch =
-            q.isEmpty() ||
-              task.title.lowercase().contains(q) ||
-              task.videoId.lowercase().contains(q) ||
-              task.outputFileName.lowercase().contains(q)
-          modeMatch && queryMatch
-        }
+      val q = searchQuery.trim().lowercase()
+      completedTasks.filter { task ->
+        val modeMatch =
+          when (selectedFilter) {
+            HistoryFilter.ALL -> true
+            HistoryFilter.WITH_COMMENTS -> task.outputMode == OutputMode.WITH_COMMENTS
+            HistoryFilter.WITHOUT_COMMENTS -> task.outputMode == OutputMode.WITHOUT_COMMENTS
+          }
+        val queryMatch =
+          q.isEmpty() ||
+            task.title.lowercase().contains(q) ||
+            task.videoId.lowercase().contains(q) ||
+            task.outputFileName.lowercase().contains(q)
+        modeMatch && queryMatch
       }
     }
 
